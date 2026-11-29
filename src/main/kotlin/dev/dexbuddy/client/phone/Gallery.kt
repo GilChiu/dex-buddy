@@ -46,7 +46,8 @@ object Gallery {
     /** Photos known not to be clips, and clip downloads in progress. */
     private val notClips = HashSet<String>()
     private val clipParts = HashMap<String, Array<ByteArray?>>()
-    private val clipAsked = HashSet<String>()
+    /** When each clip was last asked for: asked again after a few seconds if it still hasn't arrived. */
+    private val clipAsked = HashMap<String, Long>()
 
     /** Whether [id] is a clip, as far as this client knows yet (null: unknown, asks the server). */
     fun isClip(id: String): Boolean? {
@@ -56,9 +57,17 @@ object Gallery {
         return null
     }
 
-    /** Asks the server for the video behind a photo (once; it answers "not a clip" for photos). */
+    /**
+     * Asks the server for the video behind a photo (it answers "not a clip" for photos). Asked again every 8
+     * seconds until it arrives: the server skips requests when you ask for many at once (a feed full of clips),
+     * and a clip dropped from the small cache below has to be fetched again.
+     */
     private fun askClip(id: String) {
-        if (available && clipAsked.add(id)) ClientPlayNetworking.send(GalleryRequestPayload("clip:$id"))
+        if (!available) return
+        val now = System.currentTimeMillis()
+        if (now - (clipAsked[id] ?: 0L) < 8_000) return
+        clipAsked[id] = now
+        ClientPlayNetworking.send(GalleryRequestPayload("clip:$id"))
     }
 
     /** The frame of clip [id] to show now (looping), or null when it isn't a clip or hasn't arrived yet. */

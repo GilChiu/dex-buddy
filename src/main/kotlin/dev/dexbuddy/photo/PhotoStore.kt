@@ -114,8 +114,9 @@ object PhotoStore {
             action.startsWith("clip:") -> {
                 val id = action.removePrefix("clip:")
                 if (!ID.matches(id)) return
-                // Clips are big: a few per few seconds is plenty for scrolling a feed.
-                if (!dev.dexbuddy.RateLimit.allow(player.uuid, "clip", 4, 3_000)) { sendClip(player, id, null); return }
+                // Clips are big: a few per few seconds is plenty for scrolling a feed. Past that, no answer at all
+                // (the phone asks again shortly); answering "not a clip" would make it never play.
+                if (!dev.dexbuddy.RateLimit.allow(player.uuid, "clip", 4, 3_000)) return
                 val own = dir(server, player.uuid).resolve("$id.jpg")
                 val owner = if (Files.exists(own)) player.uuid else SocialStore.ownerIfVisible(player.uuid, id)
                 sendClip(player, id, owner?.let { dir(server, it).resolve("$id.clip") })

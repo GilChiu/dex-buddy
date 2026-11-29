@@ -81,8 +81,7 @@ object ClipRecorder {
             mc.setCameraEntity(b)
             cam.`dexbuddy$setEyeHeight`(b.eyeHeight); cam.`dexbuddy$setEyeHeightOld`(b.eyeHeight)
             drawingCompanion = true
-            gr.renderLevel(dt)
-            capture() // the companion's view is finished on screen now, before the normal frame is drawn over it
+            gr.renderLevel(dt) // grabbed in afterWorld, before the normal frame is drawn over it
         } catch (e: Exception) {
             DexBuddyClient.LOG.warn("[dexbuddy] companion video frame failed: {}", e.toString())
         } finally {
@@ -96,6 +95,7 @@ object ClipRecorder {
     fun start(companion: Boolean = false) {
         if (recording) return
         fromCompanion = companion
+        shaders = shadersOn()
         synchronized(frames) { frames.clear() }
         queued = 0
         recording = true
@@ -122,11 +122,25 @@ object ClipRecorder {
         }
     }
 
-    /** After your normal view of the world is drawn. Companion videos grab theirs in [companionFrame] instead. */
+    /**
+     * Each time the world is drawn (your view, or the companion's extra one), before your hand. [capture] keeps
+     * only the frame it wants: yours, or for companion videos the one from its eyes.
+     */
     @JvmStatic
-    fun afterWorld() {
-        if (recording && !fromCompanion) capture()
-    }
+    fun afterWorld() = capture()
+
+    /** Whether a shader pack was on when this clip started (then the hand is drawn before the frame is grabbed). */
+    @Volatile private var shaders = false
+
+    /** True while your hand would end up in the clip, so it isn't drawn (shader packs only; see the mixin). */
+    fun handInShot(): Boolean = recording && shaders && (!fromCompanion || drawingCompanion)
+
+    /** Iris (or a fork with its API) with a shader pack in use. Asked through reflection: Iris is optional. */
+    private fun shadersOn(): Boolean = try {
+        val api = Class.forName("net.irisshaders.iris.api.v0.IrisApi")
+        val inst = api.getMethod("getInstance").invoke(null)
+        api.getMethod("isShaderPackInUse").invoke(inst) as Boolean
+    } catch (_: Throwable) { false }
 
     private fun capture() {
         if (!recording) return
