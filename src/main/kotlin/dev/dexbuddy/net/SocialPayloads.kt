@@ -13,7 +13,7 @@ data class SocialActionPayload(val action: String) : CustomPacketPayload {
     companion object {
         val TYPE: CustomPacketPayload.Type<SocialActionPayload> = CustomPacketPayload.Type(DexBuddyMod.id("social_action"))
         val CODEC: StreamCodec<ByteBuf, SocialActionPayload> =
-            StreamCodec.composite(ByteBufCodecs.stringUtf8(256), SocialActionPayload::action, ::SocialActionPayload)
+            StreamCodec.composite(ByteBufCodecs.stringUtf8(400), SocialActionPayload::action, ::SocialActionPayload)
     }
 }
 

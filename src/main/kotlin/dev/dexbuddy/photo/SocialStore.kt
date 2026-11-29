@@ -43,7 +43,7 @@ object SocialStore {
     private val gson = GsonBuilder().setPrettyPrinting().create()
     private var server: MinecraftServer? = null
 
-    private const val MAX_CAPTION = 80
+    private const val MAX_CAPTION = 240
     private const val MAX_COMMENT = 120
     private const val MAX_MSG = 200
     private const val MAX_COMMENTS = 60

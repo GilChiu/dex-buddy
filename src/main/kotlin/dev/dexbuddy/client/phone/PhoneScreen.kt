@@ -78,7 +78,7 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
         addWidget(chatBox!!)
         testPhoto?.let { chatPhoto = it; chatPhotoMine = false; testPhoto = null }
         captionBox = net.minecraft.client.gui.components.EditBox(font, 0, 0, 100, 14, Component.literal("Caption")).apply {
-            setMaxLength(80)
+            setMaxLength(240)
             setHint(Component.literal("Say something...").withStyle(ChatFormatting.GRAY))
             visible = false
         }
@@ -903,8 +903,19 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
             val h = 10 + ls.size * 8 + 4
             if (visible(y, h)) {
                 avatar(g, c.name, c.avatar, x, y, 12)
-                text(g, Component.literal(c.name).withStyle(ChatFormatting.BOLD), x + 16, y, 0.65f, th.text, center = false)
-                text(g, timeAgo(c.time), x + 16 + (font.width(Component.literal(c.name).withStyle(ChatFormatting.BOLD)) * 0.65f).toInt() + 4, y, 0.6f, th.sub, center = false)
+                // The time sits on the right (left of the delete x); a long name is cut short with "..." before it.
+                val ago = timeAgo(c.time)
+                val agoW = (font.width(ago) * 0.6f).toInt() + 1
+                val agoX = x + cw - (if (c.canDelete) 12 else 0) - agoW
+                val room = ((agoX - 4 - (x + 16)) / 0.65f).toInt()
+                fun bold(s: String) = Component.literal(s).withStyle(ChatFormatting.BOLD)
+                var name = c.name
+                if (font.width(bold(name)) > room) {
+                    while (name.isNotEmpty() && font.width(bold("$name...")) > room) name = name.dropLast(1)
+                    name = "$name..."
+                }
+                text(g, bold(name), x + 16, y, 0.65f, th.text, center = false)
+                text(g, ago, agoX, y, 0.6f, th.sub, center = false)
                 lines(g, ls, x + 16, y + 9, 0.68f, th.text, 8)
                 if (c.canDelete) {
                     val dx = x + cw - 8
