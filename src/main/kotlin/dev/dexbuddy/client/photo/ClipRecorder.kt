@@ -48,8 +48,8 @@ object ClipRecorder {
     fun available(): Boolean = try { ClientPlayNetworking.canSend(PhotoChunkPayload.TYPE) } catch (_: Exception) { false }
 
     fun register() {
-        // Frames are grabbed at the end of the world pass, before the HUD and your hand are drawn.
-        net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents.LAST.register { capture() }
+        // Frames are grabbed once the world is fully drawn, before the HUD (see GameRendererRenderMixin).
+        // Not at WorldRenderEvents.LAST: with Iris shaders the screen is still empty then, so clips came out black.
         ClientTickEvents.END_CLIENT_TICK.register { mc ->
             repeat(4) { outbox.removeFirstOrNull()?.let { ClientPlayNetworking.send(it) } }
             if (recording && (mc.player == null || System.currentTimeMillis() - startedAt >= MAX_SECONDS * 1000L)) stop()
@@ -82,6 +82,7 @@ object ClipRecorder {
             cam.`dexbuddy$setEyeHeight`(b.eyeHeight); cam.`dexbuddy$setEyeHeightOld`(b.eyeHeight)
             drawingCompanion = true
             gr.renderLevel(dt)
+            capture() // the companion's view is finished on screen now, before the normal frame is drawn over it
         } catch (e: Exception) {
             DexBuddyClient.LOG.warn("[dexbuddy] companion video frame failed: {}", e.toString())
         } finally {
@@ -119,6 +120,12 @@ object ClipRecorder {
             val bytes = out.toByteArray()
             mc.execute { upload(bytes, all.size) }
         }
+    }
+
+    /** After your normal view of the world is drawn. Companion videos grab theirs in [companionFrame] instead. */
+    @JvmStatic
+    fun afterWorld() {
+        if (recording && !fromCompanion) capture()
     }
 
     private fun capture() {

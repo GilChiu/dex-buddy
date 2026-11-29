@@ -17,4 +17,14 @@ public abstract class GameRendererRenderMixin {
     private void dexbuddy$companionVideoFrame(DeltaTracker deltaTracker, boolean renderLevel, CallbackInfo ci) {
         if (renderLevel) dev.dexbuddy.client.photo.ClipRecorder.companionFrame((GameRenderer) (Object) this, deltaTracker);
     }
+
+    /**
+     * Right after the world is fully drawn, before the HUD: grab a video frame. It has to be after renderLevel
+     * returns, because shader mods like Iris draw the world into their own buffers and only copy the finished
+     * picture to the screen at the very end of it. Grabbing any earlier gets an empty (black) screen.
+     */
+    @Inject(method = "render", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/GameRenderer;renderLevel(Lnet/minecraft/client/DeltaTracker;)V", shift = At.Shift.AFTER))
+    private void dexbuddy$videoFrame(DeltaTracker deltaTracker, boolean renderLevel, CallbackInfo ci) {
+        dev.dexbuddy.client.photo.ClipRecorder.afterWorld();
+    }
 }
