@@ -16,7 +16,9 @@ public abstract class ItemInHandRendererMixin {
     private void dexbuddy$hideWhileScanning(float partialTicks, PoseStack poseStack, MultiBufferSource.BufferSource buffer,
                                             LocalPlayer player, int light, CallbackInfo ci) {
         if (dev.dexbuddy.client.scan.ScanClient.hideHands()) ci.cancel();
-        // Video frames are grabbed after the hand is drawn, so keep it out of the shot while you film.
-        else if (dev.dexbuddy.client.photo.ClipRecorder.INSTANCE.getRecording() && !dev.dexbuddy.client.photo.ClipRecorder.INSTANCE.getFromCompanion()) ci.cancel();
+        // Video frames are grabbed after the hand is drawn, so keep it out of the shot while you film, and out of
+        // the extra view drawn from a filming companion's eyes (your own view still shows your hand then).
+        else if (dev.dexbuddy.client.photo.ClipRecorder.INSTANCE.getRecording()
+                && (!dev.dexbuddy.client.photo.ClipRecorder.INSTANCE.getFromCompanion() || dev.dexbuddy.client.photo.ClipRecorder.INSTANCE.getDrawingCompanion())) ci.cancel();
     }
 }
