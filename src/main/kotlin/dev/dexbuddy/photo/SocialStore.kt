@@ -182,7 +182,7 @@ object SocialStore {
         val verb = action.substringBefore(':')
         val arg = action.substringAfter(':', "")
         // Logged without the text of comments and messages: those are private.
-        if (verb !in setOf("feed", "friends", "profile", "chats", "chat", "postview")) DexBuddyMod.LOG.info("[dexbuddy] social {} {} from {}", verb, arg.substringBefore(':').take(36), player.gameProfile.name)
+        if (verb !in setOf("feed", "friends", "profile", "chats", "chat", "postview", "user"))DexBuddyMod.LOG.info("[dexbuddy] social {} {} from {}", verb, arg.substringBefore(':').take(36), player.gameProfile.name)
         when (verb) {
             "postview" -> sendPost(player, arg)
             "comment" -> {
@@ -228,6 +228,7 @@ object SocialStore {
             "feed" -> sendFeed(player)
             "friends" -> sendFriends(player)
             "profile" -> sendProfile(player)
+            "user" -> { val id = parse(arg) ?: return; sendUser(player, id) }
             "post" -> {
                 val id = arg.substringBefore(':')
                 val caption = clean(arg.substringAfter(':', ""), MAX_CAPTION)
@@ -382,6 +383,28 @@ object SocialStore {
             addProperty("friends", friendsOf(me).size)
             addProperty("likes", mine.sumOf { it.likes.size })
             add("posts", JsonArray().also { a -> mine.forEach { a.add(postJson(it, me)) } })
+        })
+    }
+
+    /**
+     * Another Trainer's profile: their picture, name and counts for anyone; their posts only for friends
+     * (the same rule as the feed). Also says where a friend request between you stands.
+     */
+    fun sendUser(player: ServerPlayer, id: UUID) {
+        val me = player.uuid
+        if (online(id) == null && !names.containsKey(id)) return
+        val friend = areFriends(me, id)
+        val theirs = posts.values.filter { it.owner == id }.sortedByDescending { it.time }
+        send(player, JsonObject().apply {
+            addProperty("type", "user")
+            add("person", person(id))
+            addProperty("friends", friendCount(id))
+            addProperty("likes", theirs.sumOf { it.likes.size })
+            addProperty("postCount", theirs.size)
+            addProperty("friend", friend)
+            addProperty("sent", requests[id]?.contains(me) == true)
+            addProperty("asked", requests[me]?.contains(id) == true)
+            if (friend) add("posts", JsonArray().also { a -> theirs.forEach { a.add(postJson(it, me)) } })
         })
     }
 

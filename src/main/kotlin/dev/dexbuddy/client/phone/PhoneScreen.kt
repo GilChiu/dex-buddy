@@ -91,6 +91,13 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
     private var chatBox: net.minecraft.client.gui.components.EditBox? = null
     /** Where an open post was opened from (Back returns there). */
     private var postFrom = Tab.FEED
+    /** Whose profile the Profile page shows: null for yours, or another Trainer's uuid. */
+    private var profileOf: String? = null
+    /** A profile picture shown full size on a profile page (tap to close). */
+    private var bigAvatar: String? = null
+    /** Where you were before opening someone's profile, so Back can return (a profile can open from a post, and so on). */
+    private class Nav(val page: Tab, val profileOf: String?, val postId: String?, val postFrom: Tab, val chatPerson: SocialClient.Person?)
+    private val navStack = ArrayDeque<Nav>()
     /** Picking a gallery photo to send in the open chat. */
     private var pickForChat = false
     /** A photo from a chat, shown big (and whether you sent it). */
@@ -846,7 +853,7 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
             "quiz" -> { onClose(); Commands.startQuiz() }
             "feed" -> { page = Tab.FEED; scroll = 0.0; SocialClient.send("feed"); SocialClient.markFeedSeen() }
             "friends" -> { page = Tab.FRIENDS; scroll = 0.0; SocialClient.send("friends") }
-            "profile" -> { page = Tab.PROFILE; scroll = 0.0; SocialClient.send("profile") }
+            "profile" -> { page = Tab.PROFILE; scroll = 0.0; profileOf = null; bigAvatar = null; navStack.clear(); SocialClient.closeUser(); SocialClient.send("profile") }
             "messages" -> { page = Tab.CHATS; scroll = 0.0; SocialClient.send("chats") }
             "gear" -> { page = Tab.SETTINGS; scroll = 0.0; micList = null }
             "music" -> { page = Tab.MUSIC; scroll = 0.0 }
@@ -857,6 +864,37 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
     private fun openPost(p: SocialClient.Post, from: Tab) {
         postFrom = from; page = Tab.POST; scroll = 0.0
         SocialClient.viewPost(p.id)
+    }
+
+    /** Opens a Trainer's profile (yours, if it's you). Back returns to where you were. */
+    private fun openProfile(uuid: String) {
+        if (uuid.isEmpty() || !SocialClient.available) return
+        if (page == Tab.PROFILE && profileOf == uuid) return
+        val mine = uuid == Minecraft.getInstance().player?.uuid?.toString()
+        if (page == Tab.PROFILE && profileOf == null && mine) return
+        navStack.addLast(Nav(page, profileOf, if (page == Tab.POST) SocialClient.openPostId else null, postFrom,
+            if (page == Tab.CHAT && !voltyOpen) SocialClient.chatWith else null))
+        while (navStack.size > 12) navStack.removeFirst()
+        page = Tab.PROFILE; scroll = 0.0; bigAvatar = null
+        if (mine) { profileOf = null; SocialClient.closeUser(); SocialClient.send("profile") }
+        else { profileOf = uuid; SocialClient.viewUser(uuid) }
+    }
+
+    /** Back from a profile: to the page it was opened from (or home). */
+    private fun leaveProfile() {
+        val n = navStack.removeLastOrNull()
+        scroll = 0.0; bigAvatar = null
+        if (n == null) { page = Tab.HOME; profileOf = null; SocialClient.closeUser(); return }
+        page = n.page; postFrom = n.postFrom; profileOf = n.profileOf
+        if (n.profileOf != null) SocialClient.viewUser(n.profileOf) else SocialClient.closeUser()
+        n.postId?.let { SocialClient.viewPost(it) }
+        n.chatPerson?.let { SocialClient.openChat(it); seenChatVersion = -1 }
+    }
+
+    /** A tap target over someone's avatar (and name) that opens their profile. */
+    private fun profileHit(uuid: String, x0: Int, y0: Int, x1: Int, y1: Int, bottom: Int = cBottom()) {
+        val t = maxOf(y0, cTop()); val b = minOf(y1, bottom)
+        if (b > t && uuid.isNotEmpty()) hits += Hit(x0, t, x1, b) { openProfile(uuid) }
     }
 
     private fun openChat(p: SocialClient.Person) {
@@ -879,6 +917,7 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
         val bottom = listBottom()
         fun visible(top: Int, h: Int) = top + h > cTop() && top < bottom
         if (visible(y, 16)) { avatar(g, p.name, p.avatar, x, y + 1, 12); text(g, p.name, x + 16, y + 4, 0.75f, th.text, center = false)
+            profileHit(p.owner, x - 2, y - 1, x + 20 + (font.width(p.name) * 0.75f).toInt(), y + 15, bottom)
             val ago = timeAgo(p.time); text(g, ago, x + cw - (font.width(ago) * 0.65f).toInt(), y + 4, 0.65f, th.sub, center = false) }
         y += 16
         if (visible(y, ih)) media(g, th, p.id, x, y, cw, ih, play = true)
@@ -903,6 +942,7 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
             val h = 10 + ls.size * 8 + 4
             if (visible(y, h)) {
                 avatar(g, c.name, c.avatar, x, y, 12)
+                profileHit(c.author, x - 1, y - 1, x + 13, y + 13, bottom)
                 // The time sits on the right (left of the delete x); a long name is cut short with "..." before it.
                 val ago = timeAgo(c.time)
                 val agoW = (font.width(ago) * 0.6f).toInt() + 1
@@ -966,6 +1006,7 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
                 if (t.time > 0) { val ago = timeAgo(t.time); text(g, ago, x + w - 4 - (font.width(ago) * 0.6f).toInt(), y + 4, 0.6f, th.sub, center = false) }
                 if (t.unread > 0) { rfill(g, x + w - 16, y + 12, 12, 9, 4, 0xFFE8335F.toInt()); text(g, if (t.unread > 9) "9+" else "${t.unread}", x + w - 10, y + 13, 0.6f, 0xFFFFFFFF.toInt()) }
                 hits += Hit(x, maxOf(y, cTop()), x + w, minOf(y + 24, cBottom())) { openChat(t.with) }
+                profileHit(t.with.uuid, x + 1, y + 2, x + 21, y + 22)
             }
             y += 27
         }
@@ -1122,6 +1163,7 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
             tile(g, x, y, cw, cardH, 9, th, false)
             avatar(g, p.name, p.avatar, x + 5, y + 4, 12)
             text(g, p.name, x + 21, y + 7, 0.75f, th.text, center = false)
+            profileHit(p.owner, x + 3, y + 2, x + 25 + (font.width(p.name) * 0.75f).toInt(), y + 18)
             val ago = timeAgo(p.time)
             text(g, ago, x + cw - 6 - (font.width(ago) * 0.65f).toInt(), y + 7, 0.65f, th.sub, center = false)
             // Clips play right in the feed.
@@ -1154,6 +1196,7 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
                 avatar(g, p.name, p.avatar, x + 3, y + 3, 14)
                 text(g, p.name, x + 21, y + (if (extra != null) 3 else 7), 0.75f, th.text, center = false)
                 if (extra != null) text(g, extra, x + 21, y + 11, 0.6f, th.sub, center = false)
+                profileHit(p.uuid, x, y, x + 25 + (font.width(p.name) * 0.75f).toInt(), y + 20)
                 buttons(y + 4)
             }
             y += 23
@@ -1187,15 +1230,32 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
         maxScroll = maxOf(0.0, (y + scroll.toInt() - cBottom()).toDouble())
     }
 
+    /** The profile picture full size (the whole photo, not just the square). Tap to close. */
+    private fun drawBigAvatar(g: GuiGraphics, th: Theme, id: String) {
+        val iw = sw - 8; val ih = iw * 9 / 16; val y0 = cTop() + 30
+        hits += Hit(sx, cTop(), sx + sw, cBottom()) { bigAvatar = null }
+        text(g, "Tap to close", sx + sw / 2, y0 - 12, 0.65f, th.sub)
+        media(g, th, id, sx + 4, y0, iw, ih, play = false)
+    }
+
+    /** The big avatar at the top of a profile; tap it to see the whole picture. */
+    private fun profileHeader(g: GuiGraphics, th: Theme, name: String, photo: String?, top: Int): Int {
+        val cx = sx + sw / 2
+        rfill(g, cx - 28, top, 56, 56, 12, if (th.night) 0xFFFFE27A.toInt() else 0xFFFFC93C.toInt())
+        avatar(g, name, photo, cx - 26, top + 2, 52)
+        if (photo != null) { val t = maxOf(top, cTop()); val b = minOf(top + 56, cBottom()); if (b > t) hits += Hit(cx - 28, t, cx + 28, b) { bigAvatar = photo } }
+        var y = top + 62
+        text(g, Component.literal(name).withStyle(ChatFormatting.BOLD), cx, y, 1f, th.text); y += 12
+        return y
+    }
+
     private fun drawProfile(g: GuiGraphics, th: Theme, mx: Int, my: Int) {
         if (!SocialClient.available) { text(g, "Needs the Dex network on this server.", sx + sw / 2, cTop() + 30, 0.75f, th.sub); return }
+        bigAvatar?.let { drawBigAvatar(g, th, it); return }
+        if (profileOf != null) { drawUserProfile(g, th, mx, my); return }
         val name = Minecraft.getInstance().player?.gameProfile?.name ?: "Trainer"
-        var y = cTop() - scroll.toInt()
         val cx = sx + sw / 2
-        rfill(g, cx - 28, y, 56, 56, 12, if (th.night) 0xFFFFE27A.toInt() else 0xFFFFC93C.toInt())
-        avatar(g, name, SocialClient.me?.avatar, cx - 26, y + 2, 52)
-        y += 62
-        text(g, Component.literal(name).withStyle(ChatFormatting.BOLD), cx, y, 1f, th.text); y += 12
+        var y = profileHeader(g, th, name, SocialClient.me?.avatar, cTop() - scroll.toInt())
         text(g, "${SocialClient.myPosts.size} posts  ·  ${SocialClient.friendCount} friends  ·  ${SocialClient.likeTotal} likes", cx, y, 0.65f, th.sub); y += 12
         val lw = (font.width("Change picture") * 0.7f).toInt() + 10
         pill(g, "Change picture", cx - lw / 2, y, 0xFF7B5CD6.toInt(), mx, my) {
@@ -1204,6 +1264,45 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
         y += 18
         val posts = SocialClient.myPosts
         if (posts.isEmpty()) text(g, "No posts yet. Open a photo in your gallery and tap Post!", cx, y + 6, 0.6f, th.sub)
+        postGrid(g, th, posts, y)
+    }
+
+    /** Someone else's profile: picture, counts, a friend button, and their posts if you're friends. */
+    private fun drawUserProfile(g: GuiGraphics, th: Theme, mx: Int, my: Int) {
+        val uuid = profileOf ?: return
+        val u = SocialClient.viewedUser?.takeIf { it.person.uuid == uuid }
+        // Until it arrives, show what the tap already knew.
+        val known = u?.person ?: (SocialClient.friends + SocialClient.nearby + SocialClient.incoming + SocialClient.outgoing).firstOrNull { it.uuid == uuid }
+        val name = known?.name ?: SocialClient.feed.firstOrNull { it.owner == uuid }?.name ?: "Trainer"
+        val cx = sx + sw / 2
+        var y = profileHeader(g, th, name, known?.avatar, cTop() - scroll.toInt())
+        if (u == null) { text(g, "Loading...", cx, y + 4, 0.7f, th.sub); maxScroll = 0.0; return }
+        if (u.person.online) { text(g, "online", cx, y, 0.6f, 0xFF2E9E7A.toInt()); y += 10 }
+        text(g, "${u.postCount} posts  ·  ${u.friends} friends  ·  ${u.likes} likes", cx, y, 0.65f, th.sub); y += 12
+        fun centered(label: String, color: Int, action: () -> Unit) {
+            val w = (font.width(label) * 0.7f).toInt() + 10
+            pill(g, label, cx - w / 2, y, color, mx, my, action)
+        }
+        when {
+            u.friend -> {
+                val tw2 = (font.width("Message") * 0.7f).toInt() + 10
+                pill(g, "Message", cx - tw2 / 2, y, 0xFF2E9E7A.toInt(), mx, my) { navStack.clear(); profileOf = null; SocialClient.closeUser(); openChat(u.person) }
+            }
+            u.asked -> centered("Accept friend request", 0xFF2E9E7A.toInt()) { SocialClient.send("accept:$uuid"); SocialClient.viewUser(uuid) }
+            u.sent -> text(g, "Friend request sent", cx, y + 3, 0.65f, th.sub)
+            else -> centered("Add friend", 0xFF3F7FBF.toInt()) { SocialClient.send("request:$uuid"); SocialClient.viewUser(uuid); say("Request sent!") }
+        }
+        y += 18
+        if (!u.friend) {
+            text(g, "Be friends with $name to see their posts.", cx, y + 6, 0.6f, th.sub)
+            maxScroll = maxOf(0.0, (y + 20 + scroll.toInt() - cBottom()).toDouble()); return
+        }
+        if (u.posts.isEmpty()) text(g, "$name hasn't posted yet.", cx, y + 6, 0.6f, th.sub)
+        postGrid(g, th, u.posts, y)
+    }
+
+    /** Posts as a 3-wide grid of squares; tap one to open it. */
+    private fun postGrid(g: GuiGraphics, th: Theme, posts: List<SocialClient.Post>, y: Int) {
         val gap = 3; val tw = (sw - 16 - gap * 2) / 3
         posts.forEachIndexed { i, p ->
             val x = sx + 8 + (i % 3) * (tw + gap); val ty = y + (i / 3) * (tw + gap)
@@ -1246,6 +1345,8 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
         when {
             captioning -> captioning = false
             pickAvatar -> { pickAvatar = false; page = Tab.PROFILE; scroll = 0.0 }
+            page == Tab.PROFILE && bigAvatar != null -> bigAvatar = null
+            page == Tab.PROFILE -> leaveProfile()
             pickForChat -> { pickForChat = false; page = Tab.CHAT; scroll = 0.0; seenChatVersion = -1 }
             page == Tab.CHAT && chatPhoto != null -> chatPhoto = null
             page == Tab.CHAT && voltyOpen -> { voltyOpen = false; VoltyChat.open = false; page = Tab.CHATS; scroll = 0.0 }

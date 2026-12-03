@@ -19,7 +19,22 @@ object SocialClient {
     class Person(val uuid: String, val name: String, val avatar: String?, val online: Boolean)
     class Post(val id: String, val owner: String, val name: String, val avatar: String?, val caption: String, val time: Long, var likes: Int, var liked: Boolean,
                val comments: Int = 0)
-    class Comment(val id: String, val name: String, val avatar: String?, val text: String, val time: Long, val canDelete: Boolean)
+    class Comment(val id: String, val author: String, val name: String, val avatar: String?, val text: String, val time: Long, val canDelete: Boolean)
+    /** Another Trainer's profile. [posts] is empty unless you're friends; [sent]: you asked them, [asked]: they asked you. */
+    class UserProfile(val person: Person, val friends: Int, val likes: Int, val postCount: Int, val friend: Boolean,
+                      val sent: Boolean, val asked: Boolean, val posts: List<Post>)
+
+    /** The other Trainer whose profile is open (their profile arrives in [viewedUser]). */
+    var viewedUserId: String? = null; private set
+    var viewedUser: UserProfile? = null; private set
+
+    fun viewUser(uuid: String) {
+        if (viewedUserId != uuid) viewedUser = null
+        viewedUserId = uuid
+        send("user:$uuid")
+    }
+
+    fun closeUser() { viewedUserId = null; viewedUser = null }
     class Thread(val with: Person, val last: String?, val time: Long, val unread: Int)
     class Message(val mine: Boolean, val text: String, val photo: String?, val time: Long)
 
@@ -42,7 +57,8 @@ object SocialClient {
     var chatVersion = 0; private set
 
     fun viewPost(id: String) {
-        if (openPostId != id) { openPost = feed.firstOrNull { it.id == id } ?: myPosts.firstOrNull { it.id == id }; comments = emptyList() }
+        if (openPostId != id) { openPost = feed.firstOrNull { it.id == id } ?: myPosts.firstOrNull { it.id == id }
+            ?: viewedUser?.posts?.firstOrNull { it.id == id }; comments = emptyList() }
         openPostId = id; postGone = false
         send("postview:$id")
     }
@@ -98,13 +114,14 @@ object SocialClient {
             onNotice?.invoke(p.text)
             // Keep what's on the phone current.
             send("feed"); send("friends")
+            viewedUserId?.let { send("user:$it") }
         }
         ClientPlayConnectionEvents.DISCONNECT.register { _, _ ->
             Minecraft.getInstance().execute {
                 PhoneScreen.flashlightOn = false // the server turns it off when you leave
                 feed = emptyList(); friends = emptyList(); incoming = emptyList(); outgoing = emptyList(); nearby = emptyList()
                 myPosts = emptyList(); me = null; feedLoaded = false; friendsLoaded = false; profileLoaded = false
-                openPost = null; openPostId = null; comments = emptyList()
+                openPost = null; openPostId = null; comments = emptyList(); viewedUser = null; viewedUserId = null
                 threads = emptyList(); threadsLoaded = false; chatWith = null; chatId = null; messages = emptyList(); chatLoaded = false
             }
         }
@@ -143,13 +160,20 @@ object SocialClient {
                     myPosts = o.getAsJsonArray("posts").map { post(it.asJsonObject) }
                     profileLoaded = true
                 }
+                "user" -> {
+                    val person = person(o.getAsJsonObject("person"))
+                    if (person.uuid != viewedUserId) return
+                    viewedUser = UserProfile(person, o.get("friends")?.asInt ?: 0, o.get("likes")?.asInt ?: 0, o.get("postCount")?.asInt ?: 0,
+                        o.get("friend")?.asBoolean ?: false, o.get("sent")?.asBoolean ?: false, o.get("asked")?.asBoolean ?: false,
+                        o.getAsJsonArray("posts")?.map { post(it.asJsonObject) } ?: emptyList())
+                }
                 "post" -> {
                     if (o.get("gone")?.asBoolean == true) { if (o.get("id")?.asString == openPostId) postGone = true; return }
                     val p = post(o.getAsJsonObject("post"))
                     if (p.id != openPostId) return
                     openPost = p
                     comments = o.getAsJsonArray("comments").map { e -> val c = e.asJsonObject
-                        Comment(c.get("id").asString, c.get("name")?.asString ?: "?", c.get("avatar")?.asString, c.get("text")?.asString ?: "",
+                        Comment(c.get("id").asString, c.get("author")?.asString ?: "", c.get("name")?.asString ?: "?", c.get("avatar")?.asString, c.get("text")?.asString ?: "",
                             c.get("time")?.asLong ?: 0L, c.get("canDelete")?.asBoolean ?: false) }
                 }
                 "chats" -> {
