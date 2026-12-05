@@ -31,7 +31,7 @@ import kotlin.math.sqrt
  * companion's glow) and the camera.
  */
 class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("Dex Phone")) {
-    enum class Tab { HOME, GALLERY, WARDROBE, FEED, FRIENDS, PROFILE, SETTINGS, POST, CHATS, CHAT, GUIDE, MUSIC }
+    enum class Tab { HOME, GALLERY, WARDROBE, FEED, FRIENDS, PROFILE, SETTINGS, POST, CHATS, CHAT, GUIDE, MUSIC, NOTES, NOTE }
 
     private class Hit(val x0: Int, val y0: Int, val x1: Int, val y1: Int, val action: () -> Unit) {
         fun contains(x: Double, y: Double) = x >= x0 && x < x1 && y >= y0 && y < y1
@@ -85,7 +85,7 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
         addWidget(captionBox!!)
     }
 
-    override fun removed() { SocialClient.onNotice = null; SocialClient.closeChat(); VoltyChat.open = false; super.removed() }
+    override fun removed() { if (editing != null) { editing = null; Notes.save() }; SocialClient.onNotice = null; SocialClient.closeChat(); VoltyChat.open = false; super.removed() }
 
     /** The box at the bottom of a post (comments) or a chat (messages). */
     private var chatBox: net.minecraft.client.gui.components.EditBox? = null
@@ -319,6 +319,8 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
             Tab.SETTINGS -> drawSub(g, th, "Settings", mouseX, mouseY) { drawSettings(g, th, mouseX, mouseY) }
             Tab.GUIDE -> drawSub(g, th, "Quick guide", mouseX, mouseY) { drawGuide(g, th, mouseX, mouseY) }
             Tab.MUSIC -> drawSub(g, th, "Music", mouseX, mouseY) { drawMusic(g, th, mouseX, mouseY) }
+            Tab.NOTES -> drawSub(g, th, "Notes", mouseX, mouseY) { drawNotes(g, th, mouseX, mouseY) }
+            Tab.NOTE -> drawSub(g, th, if (editing?.isBlank != false) "New note" else "Note", mouseX, mouseY) { drawNoteEditor(g, th, mouseX, mouseY) }
         }
         rfill(g, sx + sw / 2 - 20, sy + 5, 40, 11, 5, 0xFF000000.toInt())
         rfill(g, sx + sw / 2 - 26, sy + sh - 6, 52, 2, 1, th.bar)
@@ -390,7 +392,7 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
 
         // Apps.
         val margin = 9; val gap = 5; val cols = 3
-        val tw = (sw - margin * 2 - gap * (cols - 1)) / cols; val tH = tw + 6
+        val tw = (sw - margin * 2 - gap * (cols - 1)) / cols; val tH = tw - 2
         val top = gy + 28
         val apps = listOf("gallery" to "Gallery", "wardrobe" to "Wardrobe", "feed" to "Feed", "friends" to "Friends", "quiz" to "Quiz", "profile" to "Profile")
         apps.forEachIndexed { i, (id, label0) ->
@@ -400,13 +402,13 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
             val stopQuiz = id == "quiz" && Commands.quizOpen
             val label = if (stopQuiz) "Stop quiz" else label0
             if (stopQuiz) { rfill(g, x, y, tw, tH, 9, if (hover) 0xFFE8335F.toInt() else 0xD0C2185B.toInt()) } else tile(g, x, y, tw, tH, 9, th, hover)
-            val icx = x + tw / 2 - 12; val icy = y + 7
+            val icx = x + tw / 2 - 12; val icy = y + 5
             val photo = if (id == "profile") (SocialClient.me?.avatar ?: Gallery.entries.firstOrNull()?.id)?.let { Gallery.texture(it) } else null
             if (photo != null) {
                 rfill(g, icx - 1, icy - 1, 26, 26, 6, if (th.night) 0xFFFFE27A.toInt() else 0xFFFFC93C.toInt())
                 g.blit(photo, icx + 1, icy + 1, 22, 22, 140f, 0f, 360, 360, 640, 360)
             } else sprite(g, icon(id, th), icx, icy, 2)
-            text(g, label, x + tw / 2, y + tH - 10, 0.7f, if (stopQuiz) 0xFFFFFFFF.toInt() else th.text)
+            text(g, label, x + tw / 2, y + tH - 11, 0.7f, if (stopQuiz) 0xFFFFFFFF.toInt() else th.text)
             val badge = when (id) { "feed" -> SocialClient.newPosts; "friends" -> SocialClient.incoming.size; else -> 0 }
             if (badge > 0) {
                 rfill(g, x + tw - 13, y - 3, 16, 12, 6, 0xFFE8335F.toInt())
@@ -423,9 +425,12 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
         circleButton(g, th, sx + sw - 14 - 26, by, mx, my, false) { onClose(); dev.dexbuddy.client.photo.PhotoClient.openViewfinder() }
         sprite(g, icon("camera", th), sx + sw - 14 - 26 + 7, by + 7, 1)
 
-        // Music: a "now playing" pill under the apps (tap for the Music page).
+        // The pinned note (Volty's welcome sticky until one is pinned): tap for Notes.
+        drawPinnedNote(g, th, sx + margin, top + 2 * (tH + gap) + 3, sw - margin * 2, by - 6 - (top + 2 * (tH + gap) + 3), mx, my)
+
+        // Music: a "now playing" pill between the flashlight and camera (tap for the Music page).
         run {
-            val mx0 = sx + margin; val mw = sw - margin * 2; val my0 = top + 2 * (tH + gap) + 2; val mh = 22
+            val mx0 = sx + 46; val mw = sw - 92; val my0 = by + 2; val mh = 22
             val hover = mx in mx0 until mx0 + mw && my in my0 until my0 + mh
             val song = MusicClient.current
             val playing = MusicClient.isPlaying
@@ -434,8 +439,8 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
             // A note, with bouncing bars while it plays.
             rfill(g, mx0 + 4, my0 + 3, 16, 16, 8, if (song != null) 0x40FFFFFF else th.button)
             g.fill(mx0 + 13, my0 + 6, mx0 + 14, my0 + 14, ink); g.fill(mx0 + 13, my0 + 6, mx0 + 16, my0 + 7, ink); g.fill(mx0 + 10, my0 + 13, mx0 + 14, my0 + 16, ink)
-            val label = song?.title ?: "Music: play a song"
-            text(g, font.plainSubstrByWidth(label, ((mw - 54) / 0.68f).toInt()), mx0 + 24, my0 + 8, 0.68f, ink, center = false)
+            val label = song?.title ?: "Play music"
+            text(g, font.plainSubstrByWidth(label, ((mw - if (song != null) 54 else 28) / 0.68f).toInt()), mx0 + 24, my0 + 8, 0.68f, ink, center = false)
             if (song != null) {
                 for (b in 0 until 3) {
                     val h = if (playing) (3 + (4 * (0.5 + 0.5 * sin(t * 7 + b * 1.9))).roundToInt()) else 2
@@ -857,6 +862,7 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
             "messages" -> { page = Tab.CHATS; scroll = 0.0; SocialClient.send("chats") }
             "gear" -> { page = Tab.SETTINGS; scroll = 0.0; micList = null }
             "music" -> { page = Tab.MUSIC; scroll = 0.0 }
+            "notes" -> { page = Tab.NOTES; scroll = 0.0; noteFilter = -1 }
         }
         if (id in setOf("feed", "friends", "profile") && !SocialClient.available) say("Needs the Dex network on this server")
     }
@@ -900,6 +906,240 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
     private fun openChat(p: SocialClient.Person) {
         page = Tab.CHAT; scroll = 0.0; chatPhoto = null; seenChatVersion = -1
         SocialClient.openChat(p)
+    }
+
+    // ---- notes ----------------------------------------------------------------------------------------------
+
+    private val noteInk = 0xFF2A2350.toInt()
+    private val noteInk2 = 0xFF5A4E8A.toInt()
+    /** The board shows only this sticky color (-1 = all). */
+    private var noteFilter = -1
+    /** The note open in the editor, and which part you're typing in (0 = title, 1 = text). */
+    private var editing: Notes.Note? = null
+    private var noteField = 1
+    private var confirmNoteDelete = false
+
+    /** Draws [block] turned by [deg] around (cx, cy): stickies sit a little crooked, like real ones. */
+    private fun tilted(g: GuiGraphics, cx: Float, cy: Float, deg: Float, block: () -> Unit) {
+        g.pose().pushPose()
+        g.pose().translate(cx, cy, 0f)
+        g.pose().mulPose(com.mojang.math.Axis.ZP.rotationDegrees(deg))
+        g.pose().translate(-cx, -cy, 0f)
+        block()
+        g.pose().popPose()
+    }
+
+    /** A sticky's paper: a drop shadow, the color, and a pink pin on top when [pin]. */
+    private fun stickyPaper(g: GuiGraphics, x: Int, y: Int, w: Int, h: Int, color: Int, pin: Boolean) {
+        g.fill(x + 1, y + 2, x + w + 1, y + h + 2, 0x4D000000)
+        g.fill(x, y, x + w, y + h, color)
+        if (pin) rfill(g, x + w / 2 - 3, y - 3, 6, 6, 3, 0xFFFF8FB8.toInt())
+    }
+
+    private fun bold(s: String) = Component.literal(s).withStyle(ChatFormatting.BOLD)
+
+    private fun wrapBold(s: String, maxW: Int, scale: Float) = font.split(bold(s), (maxW / scale).toInt())
+
+    /** A tap target cut to the scrolling area. */
+    private fun clippedHit(x0: Int, y0: Int, x1: Int, y1: Int, action: () -> Unit) {
+        val t = maxOf(y0, cTop()); val b = minOf(y1, cBottom())
+        if (b > t) hits += Hit(x0, t, x1, b, action)
+    }
+
+    /** Home: the pinned note, or the companion's welcome sticky while nothing is pinned. Tap for Notes. */
+    private fun drawPinnedNote(g: GuiGraphics, th: Theme, x: Int, y: Int, w: Int, h: Int, mx: Int, my: Int) {
+        if (h < 30) return
+        val n = Notes.pinned
+        val hover = mx in x until x + w && my in y until y + h
+        tilted(g, x + w / 2f, y + h / 2f, -0.8f) {
+            stickyPaper(g, x, y, w, h, Notes.colors[(n?.color ?: 0).coerceIn(0, Notes.colors.size - 1)], true)
+            if (hover) g.renderOutline(x - 1, y - 1, w + 2, h + 2, if (th.night) 0x80FFFFFF.toInt() else 0x8022305A.toInt())
+            if (n != null) {
+                text(g, "PINNED NOTE", x + 6, y + 6, 0.55f, noteInk2, center = false)
+                val all = "All notes (${Notes.all.size}) >"
+                text(g, all, x + w - 6 - (font.width(all) * 0.55f).toInt(), y + 6, 0.55f, noteInk2, center = false)
+                var ty = y + 15
+                if (n.title.isNotBlank()) {
+                    text(g, bold(font.plainSubstrByWidth(n.title, ((w - 12) / 0.8f).toInt() - 6)), x + 6, ty, 0.8f, noteInk, center = false)
+                    ty += 10
+                }
+                lines(g, wrap(n.body, w - 12, 0.62f).take(((y + h - 3 - ty) / 8).coerceAtLeast(0)), x + 6, ty, 0.62f, noteInk, 8)
+            } else {
+                // The companion's own sticky, with its face.
+                val f = face()
+                val fw = 32; val fh = 24
+                val fx = x + 6; val fy = y + (h - fh) / 2
+                rfill(g, fx, fy, fw, fh, 6, f.bg)
+                fun p(cx: Int, cy: Int, cw: Int, ch: Int, c: Int) = g.fill(fx + cx * 2, fy + cy * 2, fx + (cx + cw) * 2, fy + (cy + ch) * 2, c)
+                p(4, 3, 2, 3, f.eye); p(10, 3, 2, 3, f.eye); p(6, 8, 1, 1, f.mouth); p(7, 9, 2, 1, f.mouth); p(9, 8, 1, 1, f.mouth)
+                val tx = fx + fw + 7; val tw = x + w - 6 - tx
+                text(g, font.plainSubstrByWidth("A NOTE FROM ${CompanionClient.companionName.uppercase()}", (tw / 0.55f).toInt()), tx, y + 6, 0.55f, noteInk2, center = false)
+                text(g, bold("Hi! I'm your first sticky."), tx, y + 15, 0.66f, noteInk, center = false)
+                lines(g, wrap("Write your own in Notes, then pin one and it shows up right here.", tw, 0.6f).take(((y + h - 3 - (y + 25)) / 8).coerceAtLeast(0)),
+                    tx, y + 25, 0.6f, noteInk, 8)
+            }
+        }
+        hits += Hit(x, y, x + w, y + h) { openApp("notes") }
+    }
+
+    /** The Notes board: color filters, a "New sticky" tile, then every note as a sticky. */
+    private fun drawNotes(g: GuiGraphics, th: Theme, mx: Int, my: Int) {
+        val margin = 9; val gap = 8
+        val top = cTop() + 4 - scroll.toInt()
+        // Color filters (they scroll with the board).
+        val allW = 22
+        rfill(g, sx + margin, top, allW, 13, 6, if (noteFilter < 0) th.text else th.button)
+        text(g, "All", sx + margin + allW / 2, top + 3, 0.7f, if (noteFilter < 0) th.bg else th.text)
+        clippedHit(sx + margin, top, sx + margin + allW, top + 13) { noteFilter = -1; scroll = 0.0 }
+        Notes.colors.forEachIndexed { i, c ->
+            val cx = sx + margin + allW + 7 + i * 18
+            if (noteFilter == i) rfill(g, cx - 2, top - 2, 17, 17, 8, th.text)
+            rfill(g, cx, top, 13, 13, 6, c)
+            clippedHit(cx - 2, top - 2, cx + 15, top + 15) { noteFilter = if (noteFilter == i) -1 else i; scroll = 0.0 }
+        }
+        val gridTop = top + 24
+        val list = Notes.all.filter { noteFilter < 0 || it.color == noteFilter }
+        val items: List<Notes.Note?> = listOf<Notes.Note?>(null) + list
+        val tw = (sw - margin * 2 - gap) / 2; val tH = 64
+        val rows = (items.size + 1) / 2
+        maxScroll = maxOf(0.0, (24 + rows * (tH + gap) + 24 - (cBottom() - cTop())).toDouble())
+        scroll = scroll.coerceIn(0.0, maxScroll)
+        items.forEachIndexed { i, n ->
+            val x = sx + margin + (i % 2) * (tw + gap)
+            val y = gridTop + (i / 2) * (tH + gap)
+            if (y + tH < cTop() - 6 || y > cBottom()) return@forEachIndexed
+            val hover = mx in x until x + tw && my in y until y + tH && my in cTop() until cBottom()
+            if (n == null) {
+                // New sticky: a dashed outline with a plus.
+                val c = if (hover) th.text else th.sub
+                for (xx in x until x + tw step 6) { g.fill(xx, y, minOf(xx + 3, x + tw), y + 1, c); g.fill(xx, y + tH - 1, minOf(xx + 3, x + tw), y + tH, c) }
+                for (yy in y until y + tH step 6) { g.fill(x, yy, x + 1, minOf(yy + 3, y + tH), c); g.fill(x + tw - 1, yy, x + tw, minOf(yy + 3, y + tH), c) }
+                g.fill(x + tw / 2 - 5, y + tH / 2 - 9, x + tw / 2 + 5, y + tH / 2 - 7, c)
+                g.fill(x + tw / 2 - 1, y + tH / 2 - 13, x + tw / 2 + 1, y + tH / 2 - 3, c)
+                text(g, "New sticky", x + tw / 2, y + tH / 2 + 4, 0.7f, c)
+                clippedHit(x, y, x + tw, y + tH) { openNote(null) }
+                return@forEachIndexed
+            }
+            tilted(g, x + tw / 2f, y + tH / 2f, if (i % 2 == 0) 1.2f else -1.5f) {
+                stickyPaper(g, x, y, tw, tH, Notes.colors[n.color.coerceIn(0, Notes.colors.size - 1)], n.pinned)
+                if (hover) g.renderOutline(x - 1, y - 1, tw + 2, tH + 2, if (th.night) 0xC0FFFFFF.toInt() else 0xC022305A.toInt())
+                var ty = y + 6
+                if (n.title.isNotBlank()) {
+                    text(g, bold(font.plainSubstrByWidth(n.title, ((tw - 10) / 0.72f).toInt() - 6)), x + 5, ty, 0.72f, noteInk, center = false)
+                    ty += 10
+                }
+                lines(g, wrap(n.body, tw - 10, 0.6f).take(((y + tH - 4 - ty) / 8).coerceAtLeast(0)), x + 5, ty, 0.6f, noteInk, 8)
+            }
+            clippedHit(x, y, x + tw, y + tH) { openNote(n) }
+        }
+        if (list.isEmpty()) {
+            val hint = if (noteFilter >= 0) "No notes in this color." else "No notes yet. Tap New sticky!"
+            text(g, hint, sx + sw / 2, gridTop + tH + gap + 8, 0.7f, th.sub)
+        } else if (Notes.pinned == null) {
+            text(g, "Open a note and tap Pin to put it on home.", sx + sw / 2, gridTop + rows * (tH + gap) + 4, 0.6f, th.sub)
+        }
+    }
+
+    private fun openNote(n: Notes.Note?) {
+        editing = n ?: Notes.create(if (noteFilter >= 0) noteFilter else 0)
+        noteField = if (n == null) 0 else 1
+        confirmNoteDelete = false
+        page = Tab.NOTE; scroll = 0.0
+    }
+
+    /** Leaves the editor: saved (an empty note just disappears), back to the board. */
+    private fun closeNote() {
+        editing = null
+        Notes.save()
+        page = Tab.NOTES; scroll = 0.0
+    }
+
+    private fun drawNoteEditor(g: GuiGraphics, th: Theme, mx: Int, my: Int) {
+        val n = editing ?: run { page = Tab.NOTES; return }
+        maxScroll = 0.0
+        val x = sx + 12; val w = sw - 24; val y = cTop() + 8; val h = 172
+        val blink = (System.currentTimeMillis() / 500) % 2 == 0L
+        val faded = 0x902A2350.toInt()
+        tilted(g, x + w / 2f, y + h / 2f, -0.6f) {
+            stickyPaper(g, x, y, w, h, Notes.colors[n.color.coerceIn(0, Notes.colors.size - 1)], n.pinned)
+            // Title (up to two lines).
+            if (n.title.isEmpty() && !(noteField == 0 && blink)) text(g, bold("Title"), x + 8, y + 9, 0.9f, faded, center = false)
+            else lines(g, wrapBold(n.title + if (noteField == 0 && blink) "_" else "", w - 16, 0.9f).take(2), x + 8, y + 9, 0.9f, noteInk, 10)
+            g.fill(x + 8, y + 30, x + w - 8, y + 31, 0x262A2350)
+            // Text: the end stays in view as it grows.
+            val maxLines = (h - 36 - 14) / 9
+            if (n.body.isEmpty() && noteField != 1) text(g, "Write something...", x + 8, y + 36, 0.72f, faded, center = false)
+            else lines(g, wrap(n.body + if (noteField == 1 && blink) "_" else "", w - 16, 0.72f).takeLast(maxLines), x + 8, y + 36, 0.72f, noteInk, 9)
+            val stamp = "Edited " + DateTimeFormatter.ofPattern("MMM d, h:mm a").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(n.updated))
+            text(g, stamp, x + 8, y + h - 10, 0.58f, noteInk2, center = false)
+            if (n.pinned) text(g, "On home", x + w - 8 - (font.width("On home") * 0.58f).toInt(), y + h - 10, 0.58f, noteInk2, center = false)
+        }
+        hits += Hit(x, y, x + w, y + 31) { noteField = 0 }
+        hits += Hit(x, y + 31, x + w, y + h) { noteField = 1 }
+
+        // Colors.
+        val cy = y + h + 12
+        val cx0 = sx + (sw - (Notes.colors.size * 22 - 6)) / 2
+        Notes.colors.forEachIndexed { i, c ->
+            val cx = cx0 + i * 22
+            if (n.color == i) rfill(g, cx - 2, cy - 2, 20, 20, 10, th.text)
+            rfill(g, cx, cy, 16, 16, 8, c)
+            hits += Hit(cx - 2, cy - 2, cx + 18, cy + 18) { n.color = i; Notes.touch(n) }
+        }
+
+        // Pin, delete, done.
+        val by = cBottom() - 20; val bw = (sw - 12 - 8) / 3
+        fun button(label: String, bx: Int, color: Int, action: () -> Unit) {
+            val hover = mx in bx until bx + bw && my in by until by + 16
+            rfill(g, bx, by, bw, 16, 8, if (hover) color else (color and 0x00FFFFFF) or 0xD0000000.toInt())
+            text(g, label, bx + bw / 2, by + 5, 0.68f, 0xFFFFFFFF.toInt())
+            hits += Hit(bx, by, bx + bw, by + 16, action)
+        }
+        button(if (n.pinned) "Unpin" else "Pin to home", sx + 6, 0xFF7B5CD6.toInt()) {
+            if (n.isBlank) say("Write something first!")
+            else { Notes.setPinned(n, !n.pinned); say(if (n.pinned) "Pinned to home" else "Unpinned") }
+        }
+        button(if (confirmNoteDelete) "Sure?" else "Delete", sx + 6 + bw + 4, 0xFFC2185B.toInt()) {
+            if (!confirmNoteDelete) confirmNoteDelete = true
+            else { Notes.delete(n); editing = null; page = Tab.NOTES; scroll = 0.0; say("Note deleted") }
+        }
+        button("Done", sx + 6 + (bw + 4) * 2, 0xFF2E9E7A.toInt()) { closeNote() }
+    }
+
+    /** Adds typed or pasted text to the open note. */
+    private fun noteInsert(s: String) {
+        val n = editing ?: return
+        if (noteField == 0) n.title = (n.title + s.replace(Regex("\\s*\\n\\s*"), " ")).take(Notes.MAX_TITLE)
+        else n.body = (n.body + s).take(Notes.MAX_BODY)
+        Notes.touch(n); confirmNoteDelete = false
+    }
+
+    /** Editing keys for the open note; true when used. */
+    private fun noteKey(keyCode: Int, modifiers: Int): Boolean {
+        val n = editing ?: return false
+        when (keyCode) {
+            org.lwjgl.glfw.GLFW.GLFW_KEY_BACKSPACE -> {
+                val ctrl = (modifiers and org.lwjgl.glfw.GLFW.GLFW_MOD_CONTROL) != 0
+                fun cut(s: String) = if (ctrl) s.trimEnd().dropLastWhile { !it.isWhitespace() } else s.dropLast(1)
+                if (noteField == 0) n.title = cut(n.title) else n.body = cut(n.body)
+                Notes.touch(n)
+            }
+            org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER, org.lwjgl.glfw.GLFW.GLFW_KEY_KP_ENTER -> if (noteField == 0) noteField = 1 else noteInsert("\n")
+            org.lwjgl.glfw.GLFW.GLFW_KEY_TAB -> noteField = 1 - noteField
+            else -> {
+                if (Screen.isPaste(keyCode)) { noteInsert(Minecraft.getInstance().keyboardHandler.clipboard.replace("§", "")); return true }
+                return false
+            }
+        }
+        return true
+    }
+
+    override fun charTyped(codePoint: Char, modifiers: Int): Boolean {
+        if (page == Tab.NOTE && editing != null) {
+            if (codePoint >= ' ' && codePoint != '\u007f' && codePoint != '§') noteInsert(codePoint.toString())
+            return true
+        }
+        return super.charTyped(codePoint, modifiers)
     }
 
     // ---- post, messages, chat ---------------------------------------------------------------------------
@@ -1354,6 +1594,7 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
             page == Tab.POST -> { page = postFrom; scroll = 0.0 }
             viewing != null -> { viewing = null; confirmDelete = false }
             page == Tab.GUIDE -> { page = Tab.SETTINGS; scroll = 0.0 }
+            page == Tab.NOTE -> closeNote()
             page == Tab.SETTINGS || page == Tab.CHATS -> { page = Tab.HOME; scroll = 0.0 }
             page != Tab.HOME -> { page = Tab.HOME; scroll = 0.0 }
             else -> onClose()
@@ -1548,8 +1789,10 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
         if (keyCode == org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE && page != Tab.HOME) { back(); return true }
         // Enter sends the comment or message.
         if ((keyCode == org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER || keyCode == org.lwjgl.glfw.GLFW.GLFW_KEY_KP_ENTER) && chatBox?.isFocused == true) { submitBox(); return true }
+        // Writing a note: every key goes to the note.
+        if (page == Tab.NOTE && editing != null && noteKey(keyCode, modifiers)) return true
         // The inventory key (E) closes it too, like any container, unless you're typing.
-        if (Minecraft.getInstance().options.keyInventory.matches(keyCode, scanCode) && captionBox?.isFocused != true && chatBox?.isFocused != true) { onClose(); return true }
+        if (Minecraft.getInstance().options.keyInventory.matches(keyCode, scanCode) && captionBox?.isFocused != true && chatBox?.isFocused != true && page != Tab.NOTE) { onClose(); return true }
         return super.keyPressed(keyCode, scanCode, modifiers)
     }
 

@@ -32,9 +32,10 @@ configurations {
 	implementation.extendsFrom musicLibs
 }
 
-// Dev testing on one PC: runServer, then runClient -PautoJoin to connect to it.
+// Dev testing on one PC: runServer, then runClient -PautoJoin to connect to it (-PautoJoin=25566 for another port).
 // Or -Psp=<world> to open a singleplayer world from run/saves.
-def autoJoin = project.hasProperty('autoJoin') ? ["--quickPlayMultiplayer", "localhost"]
+def joinTarget = project.findProperty('autoJoin') ? "localhost:${project.property('autoJoin')}" : "localhost"
+def autoJoin = project.hasProperty('autoJoin') ? ["--quickPlayMultiplayer", joinTarget]
 	: project.hasProperty('sp') ? ["--quickPlaySingleplayer", project.property('sp')] : []
 loom {
 	runs {
