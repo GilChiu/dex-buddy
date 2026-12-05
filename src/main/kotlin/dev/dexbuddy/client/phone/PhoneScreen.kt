@@ -918,6 +918,91 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
     private var editing: Notes.Note? = null
     private var noteField = 1
     private var confirmNoteDelete = false
+    /** Where the cursor sits in the field being typed in (a character index). */
+    private var noteCursor = 0
+    /** First text line shown in the editor (the text scrolls to keep the cursor in view). */
+    private var noteBodyTop = 0
+    /** Up/Down remember the column they started from, like a text editor (-1 = not moving up or down). */
+    private var noteGoalX = -1f
+    /** Where the last tap landed, in phone pixels (placing the cursor needs it). */
+    private var tapX = 0.0
+    private var tapY = 0.0
+
+    // Editor layout, shared by drawing, taps and keys.
+    private val noteTitleScale = 0.9f
+    private val noteBodyScale = 0.72f
+    private val noteTitleLh = 10
+    private val noteBodyLh = 9
+    private val noteEditorH = 172
+    private fun noteEditorX() = sx + 12
+    private fun noteEditorW() = sw - 24
+    private fun noteEditorY() = cTop() + 8
+    private fun noteBodyLines() = (noteEditorH - 36 - 14) / noteBodyLh
+
+    private fun noteText(n: Notes.Note) = if (noteField == 0) n.title else n.body
+
+    /** Width in phone pixels of [s] drawn at [scale] (bold for the title). */
+    private fun noteW(s: String, scale: Float, isTitle: Boolean): Float =
+        (if (isTitle) font.width(bold(s)) else font.width(s)) * scale
+
+    /**
+     * Wraps [s] into lines the editor can point into: each is a start and end index in [s] (end excludes the
+     * line break). Words move to the next line whole; a word too long for a line is split.
+     */
+    private fun noteLayout(s: String, isTitle: Boolean): List<IntArray> {
+        val scale = if (isTitle) noteTitleScale else noteBodyScale
+        val maxW = (noteEditorW() - 16).toFloat()
+        val out = mutableListOf<IntArray>()
+        var start = 0; var i = 0; var lastSpace = -1
+        while (i < s.length) {
+            val c = s[i]
+            if (c == '\n') { out += intArrayOf(start, i); start = i + 1; lastSpace = -1; i++; continue }
+            if (i > start && noteW(s.substring(start, i + 1), scale, isTitle) > maxW) {
+                if (lastSpace >= start) { out += intArrayOf(start, lastSpace + 1); start = lastSpace + 1 }
+                else { out += intArrayOf(start, i); start = i }
+                lastSpace = -1
+                continue
+            }
+            if (c == ' ') lastSpace = i
+            i++
+        }
+        out += intArrayOf(start, s.length)
+        return out
+    }
+
+    /** The line the cursor [p] is on: the last line starting at or before it. */
+    private fun noteLineOf(ls: List<IntArray>, p: Int): Int = ls.indexOfLast { it[0] <= p }.coerceAtLeast(0)
+
+    /** The furthest the cursor can go on line [i]: before a wrapped line's trailing space, so it doesn't jump lines. */
+    private fun noteLineEnd(ls: List<IntArray>, i: Int, s: String): Int {
+        val (a, b) = ls[i][0] to ls[i][1]
+        val wrapped = i + 1 < ls.size && ls[i + 1][0] == b
+        return if (wrapped && b > a) b - 1 else b
+    }
+
+    /** The cursor spot on line [i] closest to [x] (phone pixels from the text's left edge). */
+    private fun noteIndexAt(ls: List<IntArray>, i: Int, x: Float, s: String, isTitle: Boolean): Int {
+        val scale = if (isTitle) noteTitleScale else noteBodyScale
+        val a = ls[i][0]; val end = noteLineEnd(ls, i, s)
+        var best = a; var bestD = Float.MAX_VALUE
+        for (p in a..end) {
+            val d = kotlin.math.abs(noteW(s.substring(a, p), scale, isTitle) - x)
+            if (d < bestD) { bestD = d; best = p }
+        }
+        return best
+    }
+
+    /** Puts the cursor where the last tap landed: in the title or the text, at the nearest letter. */
+    private fun noteTapAt(n: Notes.Note, field: Int) {
+        val x = noteEditorX() + 8; val y = noteEditorY()
+        noteField = field; noteGoalX = -1f
+        val isTitle = field == 0
+        val s = noteText(n)
+        val ls = noteLayout(s, isTitle)
+        val line = if (isTitle) ((tapY - (y + 9)) / noteTitleLh).toInt().coerceIn(0, minOf(1, ls.size - 1))
+            else (noteBodyTop + ((tapY - (y + 36)) / noteBodyLh).toInt().coerceAtLeast(0)).coerceIn(0, ls.size - 1)
+        noteCursor = noteIndexAt(ls, line, (tapX - x).toFloat(), s, isTitle)
+    }
 
     /** Draws [block] turned by [deg] around (cx, cy): stickies sit a little crooked, like real ones. */
     private fun tilted(g: GuiGraphics, cx: Float, cy: Float, deg: Float, block: () -> Unit) {
@@ -1043,6 +1128,9 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
     private fun openNote(n: Notes.Note?) {
         editing = n ?: Notes.create(if (noteFilter >= 0) noteFilter else 0)
         noteField = if (n == null) 0 else 1
+        noteCursor = editing?.let { noteText(it).length } ?: 0
+        noteBodyTop = Int.MAX_VALUE // scrolled to the cursor on the first frame
+        noteGoalX = -1f
         confirmNoteDelete = false
         page = Tab.NOTE; scroll = 0.0
     }
@@ -1057,25 +1145,57 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
     private fun drawNoteEditor(g: GuiGraphics, th: Theme, mx: Int, my: Int) {
         val n = editing ?: run { page = Tab.NOTES; return }
         maxScroll = 0.0
-        val x = sx + 12; val w = sw - 24; val y = cTop() + 8; val h = 172
+        val x = noteEditorX(); val w = noteEditorW(); val y = noteEditorY(); val h = noteEditorH
         val blink = (System.currentTimeMillis() / 500) % 2 == 0L
         val faded = 0x902A2350.toInt()
+        noteCursor = noteCursor.coerceIn(0, noteText(n).length)
+        val titleLines = noteLayout(n.title, true)
+        val bodyLines = noteLayout(n.body, false)
+        // Keep the cursor's line in view.
+        val maxLines = noteBodyLines()
+        if (noteField == 1) {
+            val cl = noteLineOf(bodyLines, noteCursor)
+            if (cl < noteBodyTop) noteBodyTop = cl
+            if (cl >= noteBodyTop + maxLines) noteBodyTop = cl - maxLines + 1
+        }
+        noteBodyTop = noteBodyTop.coerceIn(0, maxOf(0, bodyLines.size - maxLines))
+
+        /** Draws the lines [from] until [to] of [s], and the blinking cursor when it's in this field. */
+        fun field(s: String, ls: List<IntArray>, from: Int, to: Int, ty: Int, scale: Float, lh: Int, isTitle: Boolean) {
+            for (i in from until minOf(to, ls.size)) {
+                val ly = ty + (i - from) * lh
+                val part = s.substring(ls[i][0], ls[i][1])
+                if (isTitle) text(g, bold(part), x + 8, ly, scale, noteInk, center = false)
+                else text(g, part, x + 8, ly, scale, noteInk, center = false)
+            }
+            if (blink && noteField == (if (isTitle) 0 else 1)) {
+                val cl = noteLineOf(ls, noteCursor)
+                if (cl in from until to) {
+                    val cx = x + 8 + noteW(s.substring(ls[cl][0], noteCursor), scale, isTitle).toInt()
+                    val cy = ty + (cl - from) * lh
+                    g.fill(cx, cy - 1, cx + 1, cy + (9 * scale).toInt() + 1, noteInk)
+                }
+            }
+        }
+
         tilted(g, x + w / 2f, y + h / 2f, -0.6f) {
             stickyPaper(g, x, y, w, h, Notes.colors[n.color.coerceIn(0, Notes.colors.size - 1)], n.pinned)
             // Title (up to two lines).
-            if (n.title.isEmpty() && !(noteField == 0 && blink)) text(g, bold("Title"), x + 8, y + 9, 0.9f, faded, center = false)
-            else lines(g, wrapBold(n.title + if (noteField == 0 && blink) "_" else "", w - 16, 0.9f).take(2), x + 8, y + 9, 0.9f, noteInk, 10)
+            if (n.title.isEmpty() && noteField != 0) text(g, bold("Title"), x + 8, y + 9, noteTitleScale, faded, center = false)
+            else field(n.title, titleLines, 0, 2, y + 9, noteTitleScale, noteTitleLh, true)
             g.fill(x + 8, y + 30, x + w - 8, y + 31, 0x262A2350)
-            // Text: the end stays in view as it grows.
-            val maxLines = (h - 36 - 14) / 9
-            if (n.body.isEmpty() && noteField != 1) text(g, "Write something...", x + 8, y + 36, 0.72f, faded, center = false)
-            else lines(g, wrap(n.body + if (noteField == 1 && blink) "_" else "", w - 16, 0.72f).takeLast(maxLines), x + 8, y + 36, 0.72f, noteInk, 9)
+            // Text.
+            if (n.body.isEmpty() && noteField != 1) text(g, "Write something...", x + 8, y + 36, noteBodyScale, faded, center = false)
+            else field(n.body, bodyLines, noteBodyTop, noteBodyTop + maxLines, y + 36, noteBodyScale, noteBodyLh, false)
+            // More text above or below: small arrows on the right edge.
+            if (noteBodyTop > 0) text(g, "^", x + w - 8, y + 34, 0.6f, noteInk2)
+            if (noteBodyTop + maxLines < bodyLines.size) text(g, "v", x + w - 8, y + h - 20, 0.6f, noteInk2)
             val stamp = "Edited " + DateTimeFormatter.ofPattern("MMM d, h:mm a").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(n.updated))
             text(g, stamp, x + 8, y + h - 10, 0.58f, noteInk2, center = false)
             if (n.pinned) text(g, "On home", x + w - 8 - (font.width("On home") * 0.58f).toInt(), y + h - 10, 0.58f, noteInk2, center = false)
         }
-        hits += Hit(x, y, x + w, y + 31) { noteField = 0 }
-        hits += Hit(x, y + 31, x + w, y + h) { noteField = 1 }
+        hits += Hit(x, y, x + w, y + 31) { noteTapAt(n, 0) }
+        hits += Hit(x, y + 31, x + w, y + h) { noteTapAt(n, 1) }
 
         // Colors.
         val cy = y + h + 12
@@ -1109,28 +1229,98 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
     /** Adds typed or pasted text to the open note. */
     private fun noteInsert(s: String) {
         val n = editing ?: return
-        if (noteField == 0) n.title = (n.title + s.replace(Regex("\\s*\\n\\s*"), " ")).take(Notes.MAX_TITLE)
-        else n.body = (n.body + s).take(Notes.MAX_BODY)
-        Notes.touch(n); confirmNoteDelete = false
+        val cur = noteText(n)
+        val at = noteCursor.coerceIn(0, cur.length)
+        val max = if (noteField == 0) Notes.MAX_TITLE else Notes.MAX_BODY
+        val add = (if (noteField == 0) s.replace(Regex("\\s*\\n\\s*"), " ") else s).take(max - cur.length)
+        if (add.isEmpty()) return
+        setNoteText(n, cur.substring(0, at) + add + cur.substring(at))
+        noteCursor = at + add.length; noteGoalX = -1f
+        confirmNoteDelete = false
+    }
+
+    private fun setNoteText(n: Notes.Note, s: String) {
+        if (noteField == 0) n.title = s else n.body = s
+        Notes.touch(n)
+    }
+
+    /** Where Ctrl+Left lands from [p]: the start of the word before it. */
+    private fun wordLeft(s: String, p: Int): Int {
+        var i = p
+        while (i > 0 && s[i - 1].isWhitespace()) i--
+        while (i > 0 && !s[i - 1].isWhitespace()) i--
+        return i
+    }
+
+    /** Where Ctrl+Right lands from [p]: the end of the next word. */
+    private fun wordRight(s: String, p: Int): Int {
+        var i = p
+        while (i < s.length && s[i].isWhitespace()) i++
+        while (i < s.length && !s[i].isWhitespace()) i++
+        return i
+    }
+
+    /** Moves the cursor a line up (-1) or down (+1), keeping its column; past the title's edge it hops fields. */
+    private fun noteMoveLine(n: Notes.Note, dir: Int) {
+        val isTitle = noteField == 0
+        val scale = if (isTitle) noteTitleScale else noteBodyScale
+        val s = noteText(n)
+        val ls = noteLayout(s, isTitle)
+        val line = noteLineOf(ls, noteCursor)
+        if (noteGoalX < 0) noteGoalX = noteW(s.substring(ls[line][0], noteCursor), scale, isTitle)
+        val target = line + dir
+        when {
+            target in ls.indices -> noteCursor = noteIndexAt(ls, target, noteGoalX, s, isTitle)
+            dir > 0 && isTitle -> { // down out of the title: into the text's first line
+                noteField = 1
+                noteCursor = noteIndexAt(noteLayout(n.body, false), 0, noteGoalX * noteBodyScale / noteTitleScale, n.body, false)
+            }
+            dir < 0 && !isTitle -> { // up out of the text: into the title's last line
+                noteField = 0
+                val tl = noteLayout(n.title, true)
+                noteCursor = noteIndexAt(tl, tl.size - 1, noteGoalX * noteTitleScale / noteBodyScale, n.title, true)
+            }
+            dir < 0 -> noteCursor = 0
+            else -> noteCursor = s.length
+        }
     }
 
     /** Editing keys for the open note; true when used. */
     private fun noteKey(keyCode: Int, modifiers: Int): Boolean {
         val n = editing ?: return false
+        val ctrl = (modifiers and org.lwjgl.glfw.GLFW.GLFW_MOD_CONTROL) != 0
+        val s = noteText(n)
+        noteCursor = noteCursor.coerceIn(0, s.length)
+        val keepGoal = keyCode == org.lwjgl.glfw.GLFW.GLFW_KEY_UP || keyCode == org.lwjgl.glfw.GLFW.GLFW_KEY_DOWN
         when (keyCode) {
-            org.lwjgl.glfw.GLFW.GLFW_KEY_BACKSPACE -> {
-                val ctrl = (modifiers and org.lwjgl.glfw.GLFW.GLFW_MOD_CONTROL) != 0
-                fun cut(s: String) = if (ctrl) s.trimEnd().dropLastWhile { !it.isWhitespace() } else s.dropLast(1)
-                if (noteField == 0) n.title = cut(n.title) else n.body = cut(n.body)
-                Notes.touch(n)
+            org.lwjgl.glfw.GLFW.GLFW_KEY_BACKSPACE -> if (noteCursor > 0) {
+                val from = if (ctrl) wordLeft(s, noteCursor) else noteCursor - 1
+                setNoteText(n, s.substring(0, from) + s.substring(noteCursor))
+                noteCursor = from
             }
-            org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER, org.lwjgl.glfw.GLFW.GLFW_KEY_KP_ENTER -> if (noteField == 0) noteField = 1 else noteInsert("\n")
-            org.lwjgl.glfw.GLFW.GLFW_KEY_TAB -> noteField = 1 - noteField
+            org.lwjgl.glfw.GLFW.GLFW_KEY_DELETE -> if (noteCursor < s.length) {
+                val to = if (ctrl) wordRight(s, noteCursor) else noteCursor + 1
+                setNoteText(n, s.substring(0, noteCursor) + s.substring(to))
+            }
+            org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT -> noteCursor = if (ctrl) wordLeft(s, noteCursor) else maxOf(0, noteCursor - 1)
+            org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT -> noteCursor = if (ctrl) wordRight(s, noteCursor) else minOf(s.length, noteCursor + 1)
+            org.lwjgl.glfw.GLFW.GLFW_KEY_UP -> noteMoveLine(n, -1)
+            org.lwjgl.glfw.GLFW.GLFW_KEY_DOWN -> noteMoveLine(n, 1)
+            org.lwjgl.glfw.GLFW.GLFW_KEY_HOME -> noteCursor = if (ctrl) 0 else {
+                val ls = noteLayout(s, noteField == 0); ls[noteLineOf(ls, noteCursor)][0]
+            }
+            org.lwjgl.glfw.GLFW.GLFW_KEY_END -> noteCursor = if (ctrl) s.length else {
+                val ls = noteLayout(s, noteField == 0); noteLineEnd(ls, noteLineOf(ls, noteCursor), s)
+            }
+            org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER, org.lwjgl.glfw.GLFW.GLFW_KEY_KP_ENTER ->
+                if (noteField == 0) { noteField = 1; noteCursor = 0 } else noteInsert("\n")
+            org.lwjgl.glfw.GLFW.GLFW_KEY_TAB -> { noteField = 1 - noteField; noteCursor = noteText(n).length }
             else -> {
                 if (Screen.isPaste(keyCode)) { noteInsert(Minecraft.getInstance().keyboardHandler.clipboard.replace("§", "")); return true }
                 return false
             }
         }
+        if (!keepGoal) noteGoalX = -1f
         return true
     }
 
@@ -1745,6 +1935,7 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
     override fun mouseClicked(mouseX: Double, mouseY: Double, button: Int): Boolean {
         if (button == 0) {
             pressing = true; dragged = false; dragTotal = 0.0
+            tapX = vx(mouseX); tapY = vy(mouseY)
             pressHit = hits.lastOrNull { it.contains(vx(mouseX), vy(mouseY)) }
             if (pressHit != null) return true
         }
@@ -1779,6 +1970,19 @@ class PhoneScreen(private var page: Tab = Tab.HOME) : Screen(Component.literal("
     }
 
     override fun mouseScrolled(mouseX: Double, mouseY: Double, scrollX: Double, scrollY: Double): Boolean {
+        if (page == Tab.NOTE && editing != null) {
+            // The editor scrolls its text by lines; the cursor follows so it stays on screen.
+            val n = editing!!
+            val ls = noteLayout(n.body, false)
+            val maxTop = maxOf(0, ls.size - noteBodyLines())
+            noteBodyTop = (noteBodyTop - kotlin.math.sign(scrollY).toInt()).coerceIn(0, maxTop)
+            if (noteField == 1) {
+                val cl = noteLineOf(ls, noteCursor)
+                val keep = cl.coerceIn(noteBodyTop, noteBodyTop + noteBodyLines() - 1).coerceAtMost(ls.size - 1)
+                if (keep != cl) noteCursor = noteIndexAt(ls, keep, 0f, n.body, false)
+            }
+            return true
+        }
         scroll = (scroll - scrollY * 20).coerceIn(0.0, maxScroll)
         return true
     }
