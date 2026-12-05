@@ -142,7 +142,8 @@ object Tts {
      */
     fun pronounce(s: String): String {
         var out = s
-        val map = BuddyConfig.settings.tts.pronunciations
+        // Built-in names first, so a player's own /dexbuddy voice pronounce entry always wins.
+        val map = VoiceCatalog.NAME_PRONUNCIATIONS + BuddyConfig.settings.tts.pronunciations
         for (word in map.keys.sortedByDescending { it.length }) {
             val how = map[word] ?: continue
             out = out.replace(Regex("(?<![\\p{L}\\p{N}])" + Regex.escape(word) + "(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE), how)

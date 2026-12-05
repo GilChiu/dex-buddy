@@ -80,8 +80,7 @@ object VoiceCommands {
             return 0
         }
         set(c, "voice $name (${p.about}; ${p.license})") {
-            it.engine = p.engine; it.voice = p.voice; it.speaker = p.speaker; it.pitch = p.pitch; it.buzz = p.buzz
-            it.speed = p.speed; it.sound = p.sound; it.enabled = true
+            p.applyTo(it); it.enabled = true
         }
         Tts.sample(); return 1
     }

@@ -26,6 +26,8 @@ class LlmSettings {
 }
 
 class BuddySettings {
+    /** Which one-time updates have run on this file (see BuddyConfig.migrate). Don't edit. */
+    var configVersion: Int = 0
     /** Your Dex companion's name: an original little plasma spirit. Rename it to anything you like. */
     var companionName: String = "Volty"
     /** What the companion calls you. Blank = your player name. */
@@ -177,7 +179,19 @@ object BuddyConfig {
             DexBuddyClient.LOG.warn("[dexbuddy] config/dexbuddy.json could not be read ({}); using defaults", e.javaClass.simpleName)
             BuddySettings()
         }
+        migrate(settings)
         save() // writes any new fields with their defaults
+    }
+
+    private const val CURRENT_VERSION = 1
+
+    /** One-time updates for configs saved by older versions. Each step runs once per player, then never again. */
+    private fun migrate(s: BuddySettings) {
+        if (s.configVersion < 1) {
+            // Kokoro arrived: move everyone to the new default voice once. They can switch back with /dexbuddy voice.
+            dev.dexbuddy.client.tts.VoiceCatalog.presets[dev.dexbuddy.client.tts.VoiceCatalog.DEFAULT_PRESET]?.applyTo(s.tts)
+        }
+        s.configVersion = CURRENT_VERSION
     }
 
     fun save() {

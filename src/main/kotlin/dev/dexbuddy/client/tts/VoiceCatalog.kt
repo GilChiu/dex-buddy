@@ -9,7 +9,16 @@ object VoiceCatalog {
     class Preset(
         val voice: String, val speaker: Int, val pitch: Double, val buzz: Double, val license: String, val about: String,
         val engine: String = "piper", val speed: Double = 1.05, val sound: String = "",
-    )
+    ) {
+        /** Switches [t] to this voice. Leaves volume, whisper and on/off alone. */
+        fun applyTo(t: dev.dexbuddy.client.TtsSettings) {
+            t.engine = engine; t.voice = voice; t.speaker = speaker; t.pitch = pitch; t.buzz = buzz
+            t.speed = speed; t.sound = sound
+        }
+    }
+
+    /** The voice every player starts with, and the one BuddyConfig moves existing players to once. */
+    const val DEFAULT_PRESET = "bella-bee"
 
     private fun kokoro(voice: String, speed: Double, about: String) =
         Preset(voice, -1, 1.0, 0.0, "Apache 2.0 (Kokoro-82M by hexgrad)", about, engine = "kokoro", speed = speed, sound = "pocket")
@@ -55,6 +64,74 @@ object VoiceCatalog {
             highPass = 380.0, lowPass = 6500.0, peakHz = 2400.0, peakQ = 1.2, peakDb = 5.0, echoes = listOf(7.0 to 0.35)),
         "robo" to Sound("robo", "a light robot buzz and shimmer", 1.26, buzz = 0.3,
             highPass = 220.0, echoes = listOf(5.0 to 0.45, 11.0 to 0.25), tremoloHz = 32.0, tremoloDepth = 0.2),
+    )
+
+    /**
+     * Cobblemon names the voices tend to mangle, respelled the way they sound. Built in (not saved to the
+     * config) so every player gets new entries on update; players can still override any of them.
+     */
+    val NAME_PRONUNCIATIONS: Map<String, String> = linkedMapOf(
+        "Gardevoir" to "Gar de vwar",
+        "Rayquaza" to "Ray kwah zah",
+        "Gyarados" to "Gyara dose",
+        "Mimikyu" to "Mimmy kyoo",
+        "Eevee" to "Ee vee",
+        "Pikachu" to "Peeka choo",
+        "Lucario" to "Loo kar ee oh",
+        "Greninja" to "Gruh ninja",
+        "Ninetales" to "Nine tails",
+        "Arcanine" to "Arka nine",
+        "Sylveon" to "Sil vee on",
+        "Umbreon" to "Um bree on",
+        "Espeon" to "Ess pee on",
+        "Vaporeon" to "Vuh por ee on",
+        "Jolteon" to "Jole tee on",
+        "Flareon" to "Flair ee on",
+        "Leafeon" to "Lee fee on",
+        "Glaceon" to "Glay see on",
+        "Togepi" to "Toe geh pee",
+        "Tyranitar" to "Tie ran ih tar",
+        "Metagross" to "Metta gross",
+        "Ralts" to "Rawlts",
+        "Kirlia" to "Keer lee ah",
+        "Gallade" to "Guh layd",
+        "Zoroark" to "Zor oh ark",
+        "Hydreigon" to "High dry gon",
+        "Volcarona" to "Vol kuh roh nuh",
+        "Aegislash" to "Ee jis lash",
+        "Psyduck" to "Sigh duck",
+        "Xerneas" to "Zur nee us",
+        "Yveltal" to "Ee vel tal",
+        "Zygarde" to "Zy guard",
+        "Arceus" to "Ark ee us",
+        "Celebi" to "Sell eh bee",
+        "Jirachi" to "Jeer ah chee",
+        "Ho-Oh" to "Hoe oh",
+        "Lugia" to "Loo gee ah",
+        "Suicune" to "Swee koon",
+        "Entei" to "En tay",
+        "Raikou" to "Rye koo",
+        "Kyogre" to "Kai oh gur",
+        "Groudon" to "Grow don",
+        "Giratina" to "Gear uh tee nuh",
+        "Dialga" to "Dee al guh",
+        "Palkia" to "Pal kee uh",
+        "Reshiram" to "Resh ih ram",
+        "Zekrom" to "Zeck rom",
+        "Kyurem" to "Kai yur em",
+        "Solgaleo" to "Sol gah lay oh",
+        "Lunala" to "Loo nah lah",
+        "Necrozma" to "Neh kroz muh",
+        "Zacian" to "Zah see an",
+        "Zamazenta" to "Zah mah zen tuh",
+        "Eternatus" to "Ee ter nah tus",
+        "Koraidon" to "Kor eye don",
+        "Miraidon" to "Meer eye don",
+        "Sprigatito" to "Sprig uh tee toe",
+        "Fuecoco" to "Fway koko",
+        "Quaxly" to "Kwacks lee",
+        "Tinkaton" to "Tink uh ton",
+        "Corviknight" to "Cor vih knight",
     )
 
     const val SAMPLE_LINE = "Hey Trainer, I'm Volty! Garchomp is weak to Ice, four times over. Want to go find a shiny together?"
