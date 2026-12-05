@@ -28,6 +28,11 @@ Downloaded on first use (not bundled)
 - Piper voice models from https://huggingface.co/rhasspy/piper-voices - each voice has its own
   license (the default voice, LJ Speech, is public domain); see the voice's MODEL_CARD.
 - Vosk English speech model - Apache License 2.0 - https://alphacephei.com/vosk/models
+- sherpa-onnx 1.13.8 (Java API and native libraries, only when a Kokoro voice is picked) - Apache
+  License 2.0 - https://github.com/k2-fsa/sherpa-onnx. Includes ONNX Runtime (MIT) and espeak-ng
+  (GPL-3.0, its pronunciation data ships in the model download).
+- Kokoro-82M voice model (kokoro-multi-lang-v1_0) by hexgrad - Apache License 2.0 -
+  https://huggingface.co/hexgrad/Kokoro-82M
 
 Not affiliated
 --------------

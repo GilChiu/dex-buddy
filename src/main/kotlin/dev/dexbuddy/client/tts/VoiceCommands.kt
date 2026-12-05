@@ -52,28 +52,49 @@ object VoiceCommands {
             }
             Tts.sample(); 1
         }))
-        .then(argument("preset", StringArgumentType.word())
-            .suggests { _, b -> VoiceCatalog.presets.keys.forEach { b.suggest(it) }; b.buildFuture() }
+        // Dex sounds: /dexbuddy voice sound robo
+        .then(literal("sound").then(argument("name", StringArgumentType.word())
+            .suggests { _, b -> VoiceCatalog.sounds.keys.forEach { b.suggest(it) }; b.suggest("off"); b.buildFuture() }
             .executes { c ->
-                val name = StringArgumentType.getString(c, "preset").lowercase()
-                val p = VoiceCatalog.presets[name]
-                if (p == null) {
-                    c.source.sendFeedback(Component.literal("[Dex Buddy] unknown voice \"$name\". Try: ${VoiceCatalog.presets.keys.joinToString()}").withStyle(ChatFormatting.RED))
-                    return@executes 0
+                val name = StringArgumentType.getString(c, "name").lowercase()
+                if (name != "off" && name !in VoiceCatalog.sounds) {
+                    msg(c, "[Dex Buddy] unknown sound \"$name\". Try: ${VoiceCatalog.sounds.keys.joinToString()}, off", ChatFormatting.RED); return@executes 0
                 }
-                set(c, "voice $name (${p.about}; ${p.license})") {
-                    it.voice = p.voice; it.speaker = p.speaker; it.pitch = p.pitch; it.buzz = p.buzz; it.enabled = true
+                set(c, if (name == "off") "Dex sound off (pitch and buzz settings)" else "Dex sound $name (${VoiceCatalog.sounds.getValue(name).about})") {
+                    it.sound = if (name == "off") "" else name
                 }
                 Tts.sample(); 1
-            })
+            }))
+        // "whisper" alone is a voice; "whisper on|off" whispers in any voice.
+        .then(literal("whisper").executes { usePreset(it, "whisper") }
+            .then(literal("on").executes { c -> set(c, "whispering on (any voice)") { it.whisper = true }; Tts.sample(); 1 })
+            .then(literal("off").executes { c -> set(c, "whispering off") { it.whisper = false }; Tts.sample(); 1 }))
+        .then(argument("preset", StringArgumentType.word())
+            .suggests { _, b -> VoiceCatalog.presets.keys.forEach { b.suggest(it) }; b.buildFuture() }
+            .executes { c -> usePreset(c, StringArgumentType.getString(c, "preset").lowercase()) })
+
+    private fun usePreset(c: CommandContext<FabricClientCommandSource>, name: String): Int {
+        val p = VoiceCatalog.presets[name]
+        if (p == null) {
+            msg(c, "[Dex Buddy] unknown voice \"$name\". Try: ${VoiceCatalog.presets.keys.joinToString()}", ChatFormatting.RED)
+            return 0
+        }
+        set(c, "voice $name (${p.about}; ${p.license})") {
+            it.engine = p.engine; it.voice = p.voice; it.speaker = p.speaker; it.pitch = p.pitch; it.buzz = p.buzz
+            it.speed = p.speed; it.sound = p.sound; it.enabled = true
+        }
+        Tts.sample(); return 1
+    }
 
     private fun show(c: CommandContext<FabricClientCommandSource>): Int {
         val t = BuddyConfig.settings.tts
         val current = VoiceCatalog.presets.entries.firstOrNull { (_, p) -> p.voice == t.voice && (p.speaker == t.speaker || VoiceCatalog.speakerCount(t.voice) > 1) }?.key ?: t.voice
-        msg(c, "voice: $current${if (t.speaker >= 0) " (speaker ${t.speaker})" else ""}, pitch ${t.pitch}, buzz ${t.buzz}, speed ${t.speed}, volume ${t.volume}${if (!t.enabled) ", OFF" else ""}", ChatFormatting.AQUA)
+        val shape = if (t.sound.isNotBlank()) "sound ${t.sound}" else "pitch ${t.pitch}, buzz ${t.buzz}"
+        msg(c, "voice: $current${if (t.speaker >= 0) " (speaker ${t.speaker})" else ""}, $shape, speed ${t.speed}, volume ${t.volume}${if (t.whisper) ", WHISPERING" else ""}${if (!t.enabled) ", OFF" else ""}", ChatFormatting.AQUA)
         VoiceCatalog.presets.forEach { (k, p) -> msg(c, "  /dexbuddy voice $k  - ${p.about}", ChatFormatting.WHITE) }
+        msg(c, "  Dex sounds: ${VoiceCatalog.sounds.keys.joinToString()} (/dexbuddy voice sound <name>|off)", ChatFormatting.AQUA)
         msg(c, "  expressiveness ${t.expressiveness}, pause ${t.sentencePauseMs}ms", ChatFormatting.AQUA)
-        msg(c, "  /dexbuddy voice pitch|buzz|speed|volume|expressiveness <n>, pause <ms>, speaker <0-903>, test, on, off", ChatFormatting.GRAY)
+        msg(c, "  /dexbuddy voice pitch|buzz|speed|volume|expressiveness <n>, pause <ms>, speaker <0-903>, whisper on|off, test, on, off", ChatFormatting.GRAY)
         return 1
     }
 

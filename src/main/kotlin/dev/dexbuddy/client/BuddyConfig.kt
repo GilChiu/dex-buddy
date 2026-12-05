@@ -71,15 +71,30 @@ class PersonalitySettings {
     var moods: Boolean = true
     /** Chats with other Trainers' companions nearby. */
     var banter: Boolean = true
+    /** How often it opens an answer with a joke about its day in the Dex: 0 = never, 1 = sometimes, 2 = often. */
+    var jokes: Double = 1.0
+    /** Now and then it's playfully stubborn ("what's the magic word?") before helping anyway. */
+    var stubborn: Boolean = true
     /** Groups of remarks switched off on the phone's Settings page (ids from SpeakCategory). */
     var muted: MutableList<String> = mutableListOf()
 }
 
-/** The companion's spoken voice: Piper, free and offline. Downloaded once on first use. */
+/** The companion's spoken voice: Piper or Kokoro, free and offline. Downloaded once on first use. */
 class TtsSettings {
     var enabled: Boolean = true
-    /** Any Piper voice id from huggingface.co/rhasspy/piper-voices. Default is public domain (LJ Speech). */
+    /** "piper" or "kokoro" (more natural, a bigger one-time download). Set by /dexbuddy voice <name>. */
+    var engine: String = "piper"
+    /**
+     * Piper: any voice id from huggingface.co/rhasspy/piper-voices (default LJ Speech, public domain).
+     * Kokoro: a Kokoro voice like af_heart or bf_emma.
+     */
     var voice: String = "en_US-ljspeech-medium"
+    /** A Dex sound (natural, pocket, squeaky, dexchip, robo), or blank to use pitch and buzz below. */
+    var sound: String = ""
+    /** Whisper everything until told otherwise (also: "whisper" / "talk normally" to your Dex). */
+    var whisper: Boolean = false
+    /** CPU threads Kokoro may use while it speaks. */
+    var kokoroThreads: Int = 4
     /** For voices with many speakers (LibriTTS-R has 904): which one. -1 = the voice's default. */
     var speaker: Int = -1
     /** Volty's own volume on top of Minecraft's Voice/Speech slider (0..1). */

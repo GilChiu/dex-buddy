@@ -101,7 +101,8 @@ object BuddyBrain {
             dev.dexbuddy.client.antics.Mood.noteActivity()
             val mood = "\nYour mood right now: ${dev.dexbuddy.client.antics.Mood.state.describe} (let it color your tone a little)."
             val bond = GameContext.friendship()?.let { "\nFriendship with your Trainer: $it hearts (more hearts, more affectionate and playful)." } ?: ""
-            system = Persona.render(snap, lookCard + DataCards.forHits(hits)) + mood + bond +
+            val hushed = if (BuddyConfig.settings.tts.whisper) "\nYou're whispering right now (your Trainer asked you to): keep it hushed and secretive." else ""
+            system = Persona.render(snap, lookCard + DataCards.forHits(hits)) + mood + bond + hushed + quirk(text) +
                 specialMode(text) + dev.dexbuddy.client.antics.Memory.forPrompt() + if (spoken) SPOKEN_NOTE else ""
         } catch (e: Exception) {
             busy.set(false)
@@ -129,7 +130,40 @@ object BuddyBrain {
         else -> ""
     }
 
-    private val spawnWords = Regex("\\b(spawn|spawns|spawning|where|find|found|catch|caught|live|lives|habitat|appear|appears|nearby|around here)\\b", RegexOption.IGNORE_CASE)
+    /** Little things from a day living inside a Dex: what its jokes are about. */
+    private val dexLife = listOf(
+        "the Dex's battery icon judging you", "a software update that took all night", "sorting four hundred entries alphabetically for fun",
+        "being stuck inside a Poké Ball tumble dryer", "a pixel that's been stuck since Tuesday", "the Trainer's pocket lint (a neighbour)",
+        "losing a staring contest to a Wooper", "dreaming in binary", "the screen getting fingerprints all over it",
+        "the loading spinner that spins forever", "rain on the Dex's screen", "counting the Trainer's footsteps out of boredom",
+        "a Magikarp entry that's just one long sigh", "getting static-shocked by its own tail", "the camera app's terrible selfies",
+        "a font that keeps changing sizes on its own", "low battery at the worst moment", "the Dex vibrating every time someone sneezes",
+        "trying to fit a Wailord entry on one screen", "a beep it can't stop doing", "being mistaken for a calculator",
+        "the Dex's alarm going off at three a.m.", "a Snorlax that hasn't moved in its records for weeks", "spam notifications from a very persistent professor",
+    )
+
+    private val urgent = Regex("\\b(help|hurry|quick|dying|dead|danger|lost|scared|sad|upset|angry|hate|cry|crying|emergency|stuck|hurt)\\b", RegexOption.IGNORE_CASE)
+
+    /**
+     * Its jokey quirk, rolled per reply: sometimes a quick joke about its day in the Dex before answering, and now and
+     * then playfully stubborn (it always helps in the end). Never when the Trainer sounds upset or in a hurry.
+     */
+    private fun quirk(text: String): String {
+        val p = BuddyConfig.settings.personality
+        if (urgent.containsMatchIn(text)) return ""
+        val roll = Math.random()
+        val stubborn = if (p.stubborn) 0.12 else 0.0
+        val joke = 0.3 * p.jokes.coerceIn(0.0, 2.0)
+        return when {
+            roll < stubborn -> "\n\nQUIRK THIS TIME: be playfully stubborn first, because you're a joker: pretend you won't answer, ask for the magic word, " +
+                "haggle for a snack or a head pat, or claim you're on break. One short line, then cave in and answer properly in the same reply."
+            roll < stubborn + joke -> "\n\nQUIRK THIS TIME: open with one quick, silly joke about your day living in the Dex (riff on: ${dexLife.random()}), " +
+                "then answer properly. Keep the joke to one short sentence."
+            else -> ""
+        }
+    }
+
+    private val spawnWords =Regex("\\b(spawn|spawns|spawning|where|find|found|catch|caught|live|lives|habitat|appear|appears|nearby|around here)\\b", RegexOption.IGNORE_CASE)
     private val hereWords = Regex("\\b(here|nearby|around|this biome|this area)\\b", RegexOption.IGNORE_CASE)
 
     /** Spawn lookups worth doing before the model runs: named species, or "here" ("" = here). */
@@ -144,6 +178,7 @@ object BuddyBrain {
         val llm = settings.llm
         var firstToken = 0L
         val reply = StringBuilder()
+        whispering = false
         val splitter = SentenceSplitter { sentence -> speak(clean(sentence)) }
         try {
             // Spawn data lives on the server: fetch it now rather than make the model ask for it.
@@ -207,7 +242,7 @@ object BuddyBrain {
             splitter.flush()
             val full = clean(reply.toString())
             if (full.isBlank()) speak("Bzzt? I lost my train of thought. Ask me again?")
-            dev.dexbuddy.client.phone.VoltyChat.answer(full.ifBlank { "Bzzt? I lost my train of thought. Ask me again?" }, typedSource)
+            dev.dexbuddy.client.phone.VoltyChat.answer(untag(full).ifBlank { "Bzzt? I lost my train of thought. Ask me again?" }, typedSource)
             remember(text, full)
             // It asked you something back: answer without saying "Hey Dex" again.
             if (spoken && full.trimEnd().endsWith("?")) dev.dexbuddy.client.voice.WakeWord.expectAnswer()
@@ -253,14 +288,42 @@ object BuddyBrain {
         while (history.size > MAX_EXCHANGES) history.removeFirst()
     }
 
-    private fun speak(sentence: String) {
-        if (sentence.isBlank()) return
+    private val whisperTag = Regex("<\\s*(/?)\\s*whisper\\s*>", RegexOption.IGNORE_CASE)
+
+    /** Inside a <whisper> the model opened (it can span sentences). Worker thread; reset per reply. */
+    private var whispering = false
+
+    /** A reply's text without whisper tags (for the chat log, the phone and memory). */
+    fun untag(s: String): String = whisperTag.replace(s, "").replace(Regex("\\s{2,}"), " ").trim()
+
+    private fun speak(tagged: String) {
+        if (tagged.isBlank()) return
         thinking = false
+        // Cut the sentence where whispering starts or stops; each piece is said in its own way.
+        val pieces = ArrayList<Pair<String, Boolean>>()
+        var at = 0
+        for (m in whisperTag.findAll(tagged)) {
+            pieces += tagged.substring(at, m.range.first) to whispering
+            whispering = m.groupValues[1].isEmpty()
+            at = m.range.last + 1
+        }
+        pieces += tagged.substring(at) to whispering
+        val sentence = untag(tagged)
+        if (sentence.isBlank()) return
         if (!BuddyConfig.settings.chatLog.equals("none", true)) onClient {
             say(Component.literal("${dev.dexbuddy.client.entity.CompanionClient.companionName}: ").withStyle(ChatFormatting.GOLD).append(Component.literal(sentence).withStyle(ChatFormatting.WHITE)))
         }
         // With a voice, each subtitle appears as its sentence starts playing; without one, right away.
-        val spoken = Tts.say(sentence) { Subtitles.push(sentence) }
+        var shown = false
+        var spoken = false
+        for ((part, hush) in pieces) {
+            val words = part.trim()
+            if (words.none { it.isLetterOrDigit() }) continue
+            val first = !shown
+            shown = true
+            val subtitle = if (hush && pieces.all { it.second || it.first.isBlank() }) "(whispers) $sentence" else sentence
+            spoken = Tts.say(words, whisper = hush) { if (first) Subtitles.push(subtitle) } || spoken
+        }
         if (!spoken) onClient { Subtitles.push(sentence) }
     }
 

@@ -22,7 +22,7 @@ class PiperEngine(
     private val lengthScale: Double,
     private val speaker: Int = -1,
     private val expressiveness: Double = 1.0,
-) {
+) : SpeechEngine {
     private var process: Process? = null
     private var stdin: BufferedWriter? = null
     private var stdout: BufferedReader? = null
@@ -54,9 +54,10 @@ class PiperEngine(
     }
 
     /** Loads the voice now (about a second) so the first sentence later is fast. */
-    fun warm() { if (process?.isAlive != true) start() }
+    override fun warm() { if (process?.isAlive != true) start() }
 
-    fun synthesize(text: String): Clip? {
+    /** Piper's speed is set when it starts ([lengthScale]); [speed] is ignored. */
+    override fun synthesize(text: String, speed: Double): Clip? {
         val line = text.replace(Regex("\\s+"), " ").trim()
         if (line.isEmpty()) return null
         if (process?.isAlive != true) start()
@@ -74,7 +75,7 @@ class PiperEngine(
         }
     }
 
-    fun stop() {
+    override fun stop() {
         try { stdin?.close() } catch (_: Exception) {}
         process?.let { p -> if (!p.waitFor(500, TimeUnit.MILLISECONDS)) p.destroyForcibly() }
         process = null; stdin = null; stdout = null

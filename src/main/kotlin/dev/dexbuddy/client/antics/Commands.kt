@@ -48,6 +48,9 @@ object Commands {
         // Quiet time: "stop talking for 10 minutes" (said with "Hey Dex", typed, or anything that reaches here).
         Rule(rx("\\b(you can (talk|speak)( now| again)?|talk again|speak again|unmute( yourself)?)\\b"), 8) { dev.dexbuddy.client.tts.Hush.talkAgain() },
         Rule(Regex(QUIET_RX.pattern + ".*\\bfor\\b", RegexOption.IGNORE_CASE), 16) { dev.dexbuddy.client.tts.Hush.quietFor(quietMinutes(lastText ?: "")) },
+        // Whispering, in any voice: "whisper", "use your inside voice"; "stop whispering", "speak up" ends it.
+        Rule(rx("\\b(stop whispering|no more whispering|(talk|speak) (normally|normal|louder|up)|speak up|use your (normal|regular|outside) voice)\\b"), 8) { whisper(false) },
+        Rule(rx("^\\W*(please |can you |could you )?(whisper|start whispering|whisper (to me|from now on|please)|(talk|speak) (quietly|softly|in a whisper)|use your inside voice|inside voice)\\W*(please)?\\W*$"), 8) { whisper(true) },
         // Quiz flow first, so "hint" or "I give up" during a quiz always go to the quiz.
         Rule(rx("\\b(i give up|give up|i don'?t know|no idea|tell me the answer)\\b"), 8) { quiz("giveup") },
         Rule(rx("^\\W*(a )?(hint|clue|give me a (hint|clue))\\b"), 6) { quiz("hint") },
@@ -426,6 +429,13 @@ object Commands {
         try { ClientPlayNetworking.canSend(type) } catch (_: Exception) { false }
 
     /** Speaks right away (an answer to the Trainer, not an unprompted remark). */
+    private fun whisper(on: Boolean) {
+        dev.dexbuddy.client.BuddyConfig.settings.tts.whisper = on
+        dev.dexbuddy.client.BuddyConfig.save()
+        reply(if (on) listOf("Okay, whisper mode. Shh, it's our secret.", "Psst. Like this? I'll keep it down.", "Shh! Super sneaky voice, on.").random()
+            else listOf("Back to my normal voice! Ahem!", "Phew, whispering is hard work. Normal voice!", "Okay, loud and proud again!").random())
+    }
+
     fun reply(line: String) {
         Mood.noteActivity()
         val shown = line.replace(Regex("^\\s*Bzzt[!.]*\\s*", RegexOption.IGNORE_CASE), "").ifBlank { line }
