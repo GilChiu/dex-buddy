@@ -83,14 +83,14 @@ class PersonalitySettings {
 class TtsSettings {
     var enabled: Boolean = true
     /** "piper" or "kokoro" (more natural, a bigger one-time download). Set by /dexbuddy voice <name>. */
-    var engine: String = "piper"
+    var engine: String = "kokoro"
     /**
-     * Piper: any voice id from huggingface.co/rhasspy/piper-voices (default LJ Speech, public domain).
-     * Kokoro: a Kokoro voice like af_heart or bf_emma.
+     * Piper: any voice id from huggingface.co/rhasspy/piper-voices (e.g. en_US-ljspeech-medium, public domain).
+     * Kokoro: a Kokoro voice like af_heart or bf_emma (default bf_isabella, the "bella-bee" preset).
      */
-    var voice: String = "en_US-ljspeech-medium"
+    var voice: String = "bf_isabella"
     /** A Dex sound (natural, pocket, squeaky, dexchip, robo), or blank to use pitch and buzz below. */
-    var sound: String = ""
+    var sound: String = "pocket"
     /** Whisper everything until told otherwise (also: "whisper" / "talk normally" to your Dex). */
     var whisper: Boolean = false
     /** CPU threads Kokoro may use while it speaks. */
@@ -100,7 +100,7 @@ class TtsSettings {
     /** Volty's own volume on top of Minecraft's Voice/Speech slider (0..1). */
     var volume: Double = 1.0
     /** Talking speed (1 = normal). */
-    var speed: Double = 1.05
+    var speed: Double = 1.1
     /** Higher = smaller, squeakier companion. 1 = the voice's natural pitch. */
     var pitch: Double = 1.10
     /** Electric buzz on the voice, 0 (none) to 1 (very fuzzy). */
